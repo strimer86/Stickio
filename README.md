@@ -15,7 +15,7 @@
 - **Установщик:** [Stickio_Setup_1.2.0.exe](https://stickio.tumioai.ru/downloads/Stickio_Setup_1.2.0.exe) — 33,4 МБ
 
 ```
-SHA-256  c4067e9bedd5a8e733cfda8b195e0e74ce2ab221f493a1a5ef2a7919cf773203
+SHA-256  a2d8c47fae7a4a5a449c467696f01eebe4f2c994438b17e1ae5c9a026191a032
 ```
 
 Windows 10 и 11, 64-бит. Около 130 МБ на диске, интернет не нужен.

@@ -10,6 +10,9 @@
 import html as html_module
 import json
 import logging
+import os
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime
 
 from services import i18n
@@ -146,7 +149,7 @@ def note_from_dict(raw) -> dict:
         if caster is not None:
             try:
                 value = caster(value)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise TransferError(
                     i18n.tr("Недопустимое значение поля «%s»: %r")
                     % (name, raw[name])
@@ -158,6 +161,17 @@ def note_from_dict(raw) -> dict:
                 i18n.tr("Недопустимое значение поля «%s»: %r")
                 % (name, raw[name])
             )
+        limits = {"x": (-1000000,1000000), "y": (-1000000,1000000),
+                  "width": (1,16384), "height": (1,16384),
+                  "font_size": (1,256), "opacity": (0,1)}
+        if name in limits:
+            low,high = limits[name]
+            if not low <= value <= high:
+                raise TransferError(i18n.tr("Недопустимое значение поля «%s»: %r") % (name,value))
+        if name in ("background_color","text_color"):
+            from PySide6.QtGui import QColor
+            if not QColor(value).isValid():
+                raise TransferError(i18n.tr("Недопустимое значение поля «%s»: %r") % (name,value))
         fields[name] = value
 
     if "content" not in fields:
@@ -236,10 +250,23 @@ def build_html(notes) -> str:
     )
 
 
+@contextmanager
+def _atomic_output(path):
+    fd, temp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)))
+    os.close(fd)
+    try:
+        yield temp
+        os.replace(temp,path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
 def write_text(path: str, text: str):
     """Пишет текстовый файл в UTF-8 (кириллица в заметках — обычное дело)."""
-    with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(text)
+    with _atomic_output(path) as temp:
+        with open(temp, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
 
 
 def read_export_file(path: str) -> list[dict]:
@@ -263,12 +290,16 @@ def backup_database(database, dest_path: str):
     """
     import sqlite3
 
-    dest = sqlite3.connect(dest_path)
-    try:
-        with dest:
+    if os.path.exists(dest_path) and os.path.samefile(database.path, dest_path):
+        raise TransferError(i18n.tr("Запись в рабочую базу запрещена. Выберите другой файл."))
+    with _atomic_output(dest_path) as temp:
+        dest = sqlite3.connect(temp)
+        try:
             database.backup_to(dest)
-    finally:
-        dest.close()
+            if dest.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("SQLite quick_check")
+        finally:
+            dest.close()
     logger.info("Manual database backup written to %s", dest_path)
 
 

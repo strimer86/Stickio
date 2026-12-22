@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS notes (
     x INTEGER DEFAULT 120,
     y INTEGER DEFAULT 120,
     width INTEGER DEFAULT 380,
-    height INTEGER DEFAULT 300
+    height INTEGER DEFAULT 300,
+    always_on_top INTEGER DEFAULT 0
 )
 """
 
@@ -77,6 +78,7 @@ _MIGRATIONS = {
 # миграций, а не дублируется: добавили колонку — она сразу доступна и в
 # INSERT, и в миграции, и расхождение между ними невозможно.
 NOTE_COLUMNS = frozenset(_MIGRATIONS)
+NOTE_FIELDS = ", ".join(["id", *_MIGRATIONS])
 
 
 class Database:
@@ -102,11 +104,22 @@ class Database:
             logger.error("Failed to create database directory: %s", e)
             raise
         try:
+            self.first_run = not os.path.exists(self.path)
             self._conn = self._connect()
+            if not self.first_run and self.check() != 'ok':
+                self._conn.close()
+                self._conn = None
+                raise sqlite3.DatabaseError("SQLite quick_check")
+            if not self.first_run and not self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inactive_notes'"
+            ).fetchone():
+                self._backup_before_upgrade()
             self._init_db()
-        except sqlite3.Error:
-            # Критично: без рабочей БД приложение запускать нельзя.
-            self.close()
+        except (OSError, sqlite3.Error):
+            # Never rotate good backups after an unsuccessful migration.
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
             raise
         self._maybe_backup()
 
@@ -137,6 +150,24 @@ class Database:
             )
         return self._conn
 
+    def _backup_before_upgrade(self):
+        import tempfile
+        fd, path = tempfile.mkstemp(prefix="notes-before-2.0-", suffix=".db",
+                                    dir=os.path.dirname(self.path))
+        os.close(fd)
+        try:
+            dst = sqlite3.connect(path)
+            try:
+                self._conn.backup(dst)
+                if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    raise sqlite3.DatabaseError("Snapshot verification failed")
+            finally:
+                dst.close()
+        except Exception:
+            os.unlink(path)
+            raise
+        logger.info("Pre-upgrade backup: %s", path)
+
     def _init_db(self):
         """Инициализирует структуру базы данных одной транзакцией.
 
@@ -144,7 +175,9 @@ class Database:
         откатываются — пустая «полузаписанная» база на диске не останется.
         """
         with self._lock, self._ensure_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(SCHEMA)
+            conn.execute(SCHEMA.replace("EXISTS notes (","EXISTS inactive_notes ("))
             cols = {
                 row[1] for row in
                 conn.execute("PRAGMA table_info(notes)").fetchall()
@@ -153,6 +186,77 @@ class Database:
                 if col not in cols:
                     logger.info("Migrating database: adding column '%s'", col)
                     conn.execute(sql)
+
+            conn.execute("""CREATE TABLE IF NOT EXISTS state (
+                id INTEGER PRIMARY KEY, hidden INTEGER DEFAULT 0, locked INTEGER DEFAULT 0,
+                archived INTEGER DEFAULT 0, deleted INTEGER DEFAULT 0,
+                reminder INTEGER DEFAULT 0, modified INTEGER DEFAULT 0)""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS revisions (
+                note_id INTEGER, stamp INTEGER, content TEXT)""")
+            conn.execute("CREATE INDEX IF NOT EXISTS rev_note ON revisions(note_id)")
+            conn.execute("""CREATE TRIGGER IF NOT EXISTS remember BEFORE UPDATE OF content
+                ON notes WHEN OLD.content != NEW.content BEGIN
+                INSERT INTO revisions VALUES(OLD.id, unixepoch(), OLD.content);
+                DELETE FROM revisions WHERE note_id=OLD.id AND rowid NOT IN
+                    (SELECT rowid FROM revisions WHERE note_id=OLD.id ORDER BY rowid DESC LIMIT 20);
+                INSERT INTO state(id,modified) VALUES(OLD.id,unixepoch())
+                    ON CONFLICT(id) DO UPDATE SET modified=excluded.modified;
+                END""")
+            # v1 reads every row of notes. Keep inactive content outside that table.
+            conn.execute("DROP TRIGGER IF EXISTS cleanup")
+            for table, other in (("notes","inactive_notes"), ("inactive_notes","notes")):
+                conn.execute(f"""CREATE TRIGGER IF NOT EXISTS cleanup_{table}
+                    AFTER DELETE ON {table}
+                    WHEN NOT EXISTS (SELECT 1 FROM {other} WHERE id=OLD.id) BEGIN
+                    DELETE FROM revisions WHERE note_id=OLD.id;
+                    DELETE FROM state WHERE id=OLD.id;
+                    END""")
+            inactive = "SELECT id FROM state WHERE archived OR deleted"
+            conn.execute(f"""INSERT INTO inactive_notes ({NOTE_FIELDS})
+                             SELECT {NOTE_FIELDS} FROM notes WHERE id IN ({inactive})""")
+            conn.execute(f"DELETE FROM notes WHERE id IN ({inactive})")
+            conn.execute("""DELETE FROM inactive_notes WHERE id IN (SELECT id FROM state
+                WHERE deleted>0 AND deleted<=unixepoch()-2592000)""")
+
+    def change(self, note_id, **values):
+        if not values or values.keys() - {'hidden','locked','archived','deleted','reminder'}:
+            raise ValueError('Invalid note state')
+        assignments = ', '.join(f'{key}=?' for key in values)
+        with self._lock, self._ensure_conn() as conn:
+            conn.execute("INSERT OR IGNORE INTO state(id) VALUES(?)", (note_id,))
+            conn.execute(f"UPDATE state SET {assignments} WHERE id=?", (*values.values(), note_id))
+            if "deleted" in values or "archived" in values:
+                inactive = conn.execute("SELECT archived OR deleted FROM state WHERE id=?",
+                                        (note_id,)).fetchone()[0]
+                source, target = ("notes","inactive_notes") if inactive else ("inactive_notes","notes")
+                conn.execute(f"""INSERT INTO {target} ({NOTE_FIELDS})
+                                 SELECT {NOTE_FIELDS} FROM {source} WHERE id=?""", (note_id,))
+                conn.execute(f"DELETE FROM {source} WHERE id=?", (note_id,))
+
+    def set_visibility(self, keys, visible):
+        with self._lock, self._ensure_conn() as conn:
+            conn.executemany("""INSERT INTO state(id,hidden) VALUES(?,?)
+                                ON CONFLICT(id) DO UPDATE SET hidden=excluded.hidden""",
+                             ((key, int(not visible)) for key in keys))
+
+    def locked(self, key):
+        with self._lock:
+            row = self._ensure_conn().execute("SELECT locked FROM state WHERE id=?", (key,)).fetchone()
+            return bool(row and row[0])
+
+    def states(self):
+        with self._lock:
+            return {r['id']:dict(r) for r in self._ensure_conn().execute('SELECT * FROM state')}
+
+    def history(self, note_id):
+        with self._lock:
+            return self._ensure_conn().execute(
+                "SELECT stamp,content FROM revisions WHERE note_id=? ORDER BY rowid DESC",
+                (note_id,)).fetchall()
+
+    def check(self):
+        with self._lock:
+            return self._ensure_conn().execute('PRAGMA quick_check').fetchone()[0]
 
     def _maybe_backup(self, force: bool = False):
         """Сохраняет резервную копию notes.db → notes.db.bak.N.
@@ -307,6 +411,14 @@ class Database:
         with self._lock:
             try:
                 conn = self._ensure_conn()
+                values = (note.content, note.background_color, note.text_color,
+                          note.font_size, int(note.bold), note.opacity,
+                          note.x, note.y, note.width, note.height, int(note.always_on_top))
+                existing = conn.execute("""SELECT content,background_color,text_color,
+                    font_size,bold,opacity,x,y,width,height,always_on_top
+                    FROM notes WHERE id=?""",(note.id,)).fetchone()
+                if existing and tuple(existing) == values:
+                    return
                 conn.execute(
                     """UPDATE notes SET
                            content = ?, background_color = ?, text_color = ?,
@@ -314,13 +426,7 @@ class Database:
                            x = ?, y = ?, width = ?, height = ?,
                            always_on_top = ?
                        WHERE id = ?""",
-                    (
-                        note.content, note.background_color, note.text_color,
-                        note.font_size, int(note.bold), note.opacity,
-                        note.x, note.y, note.width, note.height,
-                        int(note.always_on_top),
-                        note.id,
-                    ),
+                    (*values,note.id),
                 )
                 conn.commit()
             except sqlite3.Error as e:
@@ -346,7 +452,7 @@ class Database:
                 raise
         return self._row_to_note(row) if row else None
 
-    def get_all_notes(self) -> list[Note]:
+    def get_all_notes(self, include_inactive=False) -> list[Note]:
         """Получает все заметки из базы данных (в стабильном порядке).
 
         Returns:
@@ -355,7 +461,9 @@ class Database:
         with self._lock:
             try:
                 rows = self._ensure_conn().execute(
-                    "SELECT * FROM notes ORDER BY id"
+                    f"SELECT {NOTE_FIELDS} FROM notes " +
+                    (f"UNION ALL SELECT {NOTE_FIELDS} FROM inactive_notes " if include_inactive else "")
+                    + "ORDER BY id"
                 ).fetchall()
             except sqlite3.Error as e:
                 logger.error("Failed to get all notes: %s", e)
@@ -371,9 +479,8 @@ class Database:
         with self._lock:
             try:
                 conn = self._ensure_conn()
-                conn.execute(
-                    "DELETE FROM notes WHERE id = ?", (note_id,)
-                )
+                conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+                conn.execute("DELETE FROM inactive_notes WHERE id = ?", (note_id,))
                 conn.commit()
             except sqlite3.Error as e:
                 logger.error("Failed to delete note %s: %s", note_id, e)

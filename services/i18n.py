@@ -213,6 +213,53 @@ class QtTranslation:
 
 TRANSLATIONS = {
     "en": {
+        "Общие": "General",
+        "Windows отключила автозапуск. Включите Stickio в разделе «Автозагрузка» диспетчера задач.": "Startup is disabled in Windows. Enable Stickio in Task Manager under Startup apps.",
+        "Здесь пока нет заметок": "No notes here yet",
+        "Найдено: %d": "Results: %d",
+        "Запись в рабочую базу запрещена. Выберите другой файл.": "Choose a file other than the active database.",
+        "Проверить обновления": "Check for updates",
+        "Проверяем версию на stickio.tumioai.ru…": "Checking stickio.tumioai.ru…",
+        "Открыть страницу загрузки": "Open download page",
+        "Доступна версия %s. Скачать её можно вручную на сайте.": "Version %s is available for manual download from the website.",
+        "Новых версий нет. На сайте опубликована версия %s.": "No newer version available. The website lists version %s.",
+        "Не удалось проверить версию. Проверьте подключение и повторите позже.": "Unable to check for updates. Check your connection and try again later.",
+        "Системная тема": "System theme",
+        "Светлая тема": "Light theme",
+        "Тёмная тема": "Dark theme",
+        "Отменить удаление": "Undo deletion",
+        "Размер по умолчанию": "Default size",
+        "Задача": "Task",
+        "Курсив": "Italic",
+        "Подчёркнутый": "Underline",
+        "Зачёркнутый": "Strikeout",
+        "Список": "List",
+        "Нумерация": "Numbering",
+        "Все заметки": "All notes",
+        "Напоминание": "Reminder",
+        "Ошибка сохранения": "Save failed",
+        "Поиск по тексту": "Search notes",
+        "По изменению": "Last edited",
+        "По цвету": "Color",
+        "Сначала новые": "Newest",
+        "Все": "All",
+        "Видимые": "Visible",
+        "Скрытые": "Hidden",
+        "Архив": "Archive",
+        "Корзина": "Trash",
+        "Открыть": "Open",
+        "В архив": "Archive",
+        "История": "History",
+        "Напомнить": "Remind me",
+        "Восстановить из копии SQLite…": "Recover from SQLite backup…",
+        "Без названия": "Untitled",
+        "Хранение 30 дней": "Kept for 30 days",
+        "Добавить копии заметок без замены текущих?": "Add copies without replacing current notes?",
+        "Блокировка": "Lock",
+        "Дублировать": "Duplicate",
+        "Размер": "Resize",
+        "Анимации": "Animations",
+        "По клику в трее открывать список": "Open note list on tray click",
         # --- main.py ---
         "Не удалось запустить приложение (мьютекс).":
             "Could not start the application (mutex).",
@@ -227,9 +274,9 @@ TRANSLATIONS = {
         "Запускать вместе с Windows": "Start with Windows",
         "Спрашивать при удалении": "Ask before deleting",
         "Показывать запрос перед удалением заметки.\n"
-        "Удаление безвозвратное, поэтому по умолчанию запрос включён.":
+        "Заметки хранятся в корзине 30 дней.":
             "Show a confirmation before deleting a note.\n"
-            "Deleting is permanent, so the prompt is on by default.",
+            "Notes remain in Trash for 30 days.",
         "Сохранять текст через:": "Save text after:",
         " мс": " ms",
         "Пауза после последнего нажатия клавиши. Пока печатаешь без "
@@ -241,7 +288,7 @@ TRANSLATIONS = {
         "Цвет фона:": "Background color:",
         "Цвет текста:": "Text color:",
         "Размер шрифта:": "Font size:",
-        "Ширина заметки:": "Note width:",
+        "Размер заметки:": "Note size:",
         " пт": " pt",
         "Относится только к новым заметкам.": "Applies to new notes only.",
         "Горячие клавиши": "Hotkeys",
@@ -340,7 +387,7 @@ TRANSLATIONS = {
         "Панель оформления": "Appearance panel",
         "Скрыть": "Hide",
         "Удалить заметку": "Delete note",
-        "Удалить эту заметку безвозвратно?": "Delete this note permanently?",
+        "Переместить заметку в корзину на 30 дней?": "Move this note to Trash for 30 days?",
 
         # --- widgets/toolbar.py ---
         "Закрепить заметку поверх всех окон": "Pin note on top of all windows",
@@ -383,7 +430,7 @@ TRANSLATIONS = {
             "the query is matched literally: brackets and asterisks have no "
             "special meaning.",
         "Закрыть": "Close",
-        "Заметка %d — совпадений: %d\n%s": "Note %d — matches: %d\n%s",
+        "%s — совпадений: %d\n%s": "%s — matches: %d\n%s",
         "Ничего не найдено.": "Nothing found.",
         "Найдено заметок: %d, совпадений: %d": "Notes found: %d, matches: %d",
 

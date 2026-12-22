@@ -71,7 +71,11 @@ class SearchWindow(QWidget):
         self.query_edit = QLineEdit()
         self.query_edit.setPlaceholderText(i18n.tr("Что искать…"))
         self.query_edit.setClearButtonEnabled(True)
-        self.query_edit.textChanged.connect(self.refresh)
+        from PySide6.QtCore import QTimer
+        self.delay = QTimer(self, singleShot=True, interval=160)
+        self.delay.timeout.connect(self.refresh)
+        self.query_edit.textEdited.connect(lambda: self.delay.start())
+        self.query_edit.textChanged.connect(lambda: None if self.delay.isActive() else self.refresh())
         self.query_edit.returnPressed.connect(self._activate_current)
         query_row.addWidget(self.query_edit)
 
@@ -144,6 +148,7 @@ class SearchWindow(QWidget):
 
     def refresh(self):
         """Пересчитывает результаты под текущий запрос."""
+        self.delay.stop()
         provider = getattr(self, "_provider", None)
         query = self.query_edit.text()
         if provider is None or not search.is_active(query):
@@ -170,8 +175,8 @@ class SearchWindow(QWidget):
         self.results.clear()
         for result in self._results:
             item = QListWidgetItem(
-                i18n.tr("Заметка %d — совпадений: %d\n%s")
-                % (result["id"], result["count"], result["snippet"])
+                i18n.tr("%s — совпадений: %d\n%s")
+                % (result["text"].strip().split("\n")[0][:42], result["count"], result["snippet"])
             )
             item.setData(Qt.ItemDataRole.UserRole, result["id"])
             self.results.addItem(item)
@@ -210,6 +215,8 @@ class SearchWindow(QWidget):
             self.note_activated.emit(note_id)
 
     def _activate_current(self):
+        if self.delay.isActive():
+            self.refresh()
         self._on_item_activated(self.results.currentItem())
 
     def current_query(self) -> str:
@@ -218,6 +225,10 @@ class SearchWindow(QWidget):
     def focus_query(self):
         self.query_edit.setFocus()
         self.query_edit.selectAll()
+
+    def hideEvent(self, event):
+        self.delay.stop()
+        super().hideEvent(event)
 
     def closeEvent(self, event):
         """Закрытие крестиком = скрытие.
@@ -253,7 +264,11 @@ def apply_highlight(editor, query: str, regex: bool = False) -> int:
     fmt = highlight_cursor_format()
     selections = []
     document = editor.document()
+    offsets = [0]
+    for ch in editor.toPlainText():
+        offsets.append(offsets[-1] + (2 if ord(ch) > 65535 else 1))
     for start, end in spans:
+        start, end = offsets[start], offsets[end]
         cursor = QTextCursor(document)
         cursor.setPosition(start)
         cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
@@ -261,5 +276,7 @@ def apply_highlight(editor, query: str, regex: bool = False) -> int:
         selection.cursor = cursor
         selection.format = fmt
         selections.append(selection)
+    editor.setTextCursor(selections[0].cursor)
+    editor.ensureCursorVisible()
     editor.setExtraSelections(selections)
     return len(selections)

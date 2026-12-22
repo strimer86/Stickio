@@ -9,7 +9,7 @@ from PySide6.QtGui import (
     QColor, QIcon, QPainter, QPainterPath, QPixmap, QTextCharFormat, QTextCursor,
 )
 from PySide6.QtWidgets import (
-    QHBoxLayout, QMessageBox, QPushButton, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QLabel, QHBoxLayout, QMessageBox, QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from database.database import DatabaseClosedError
@@ -183,8 +183,31 @@ class _HeaderBar(QWidget):
     def __init__(self, note_window: "StickyNote"):
         super().__init__(note_window)
         self._window = note_window
-        self.setFixedHeight(28)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setFixedHeight(30)
+        self.setCursor(Qt.OpenHandCursor)
+        self.setMouseTracking(True)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        ink = self._window.ink()
+        ink.setAlpha(190 if self.underMouse() else 130)
+        p.setBrush(ink)
+        if self._window.folded:
+            p.setPen(ink)
+            title = self._window.editor.toPlainText().strip().split("\n")[0]
+            text = p.fontMetrics().elidedText(title,Qt.ElideRight,max(0,self.width()-116))
+            p.drawText(self.rect().adjusted(73,0,-40,0),Qt.AlignVCenter,text)
+            return
+        for x in (-6,0,6):
+            for y in (12,18):
+                p.drawEllipse(QPoint(self.width()//2+x,y),2,2)
+
+    def mouseDoubleClickEvent(self,event):
+        self._window.finish_move()
+        self._window.fold()
+
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -205,7 +228,7 @@ class _ResizeHandle(QWidget):
     def __init__(self, note_window: "StickyNote"):
         super().__init__(note_window)
         self._window = note_window
-        self.setFixedSize(14, 14)
+        self.setFixedSize(20, 20)
         self.setCursor(Qt.CursorShape.SizeFDiagCursor)
 
     def mousePressEvent(self, event):
@@ -224,13 +247,86 @@ class _ResizeHandle(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setPen(QColor(0, 0, 0, 90))
-        # один ряд из трёх точек — под компактную ручку 14px
-        for j in range(3):
-            painter.drawPoint(3 + j * 3, 9)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        ink = self._window.ink()
+        ink.setAlpha(180)
+        painter.setBrush(ink)
+        for i in range(3):
+            for j in range(3-i):
+                painter.drawEllipse(QPoint(15-i*5,15-j*5),2,2)
 
 
 class StickyNote(QWidget):
+    visibility_changed = Signal(int, bool)
+    saved = Signal()
+    duplicate_requested = Signal(object)
+    locked = False
+    folded = False
+    expanded_height = 0
+
+    def ink(self):
+        return QColor("#20272b" if QColor(self.note.background_color).lightness()>126 else "#ffffff")
+
+    def refresh_header(self):
+        for button in (self.toggle_button,self.close_button,self.new_button):
+            button.setStyleSheet("QPushButton {border:none; border-radius:7px; color:" +
+                self.ink().name()+"; font:600 16px 'Segoe UI'; padding:0 6px}"
+                "QPushButton:hover {background:rgba(125,125,125,55)}")
+        self.header.update()
+        self._resize_handle.update()
+
+    def fold(self):
+        self.folded = not self.folded
+        self.toolbar.hide()
+        if self.folded:
+            self.expanded_height = self.height()
+        self.editor.setVisible(not self.folded)
+        self._resize_handle.setVisible(not self.folded and not self.locked)
+        self.setMinimumHeight(44 if self.folded else MIN_HEIGHT)
+        self.resize(self.width(), 48 if self.folded else self.expanded_height)
+        self.header.update()
+        self.setToolTip(self.editor.toPlainText()[:90] if self.folded else "")
+
+    def set_locked(self, value, persist=True):
+        if persist:
+            try:
+                self.database.change(self.note.id, locked=int(value))
+            except Exception:
+                logger.exception("Could not save lock")
+                self.set_locked(self.locked, persist=False)
+                QMessageBox.warning(self, "Stickio", i18n.tr("Ошибка сохранения"))
+                return
+        self.locked = value
+        self.editor.setReadOnly(value)
+        self.header.setCursor(Qt.ArrowCursor if value else Qt.OpenHandCursor)
+        self._resize_handle.setVisible(not value and not self.folded)
+        self.toolbar.lock.blockSignals(True)
+        self.toolbar.lock.setChecked(value)
+        self.toolbar.lock.blockSignals(False)
+        for button in self.toolbar.edit_controls:
+            button.setEnabled(not value)
+
+    def snap(self, pos):
+        if QApplication.keyboardModifiers() & Qt.ShiftModifier:
+            return pos
+        screen = QApplication.screenAt(pos) or self.screen()
+        area = screen.availableGeometry()
+        xs = [area.x(), area.right()+1-self.width()]
+        ys = [area.y(), area.bottom()+1-self.height()]
+        for other in QApplication.topLevelWidgets():
+            if other is self or not isinstance(other,StickyNote) or not other.isVisible():
+                continue
+            r = other.geometry()
+            if r.bottom()+12 >= pos.y() and r.y() <= pos.y()+self.height()+12:
+                xs.extend([r.left(),r.right()+9,r.left()-self.width()-8])
+            if r.right()+12 >= pos.x() and r.x() <= pos.x()+self.width()+12:
+                ys.extend([r.top(),r.bottom()+9,r.top()-self.height()-8])
+        def nearest(x, values):
+            best = min(values,key=lambda v:abs(v-x))
+            return best if abs(best-x)<=8 else x
+        return QPoint(nearest(pos.x(),xs),nearest(pos.y(),ys))
+
     delete_requested = Signal(object)
     new_note_requested = Signal()
 
@@ -255,11 +351,14 @@ class StickyNote(QWidget):
             self.setWindowIcon(APP_ICON)
         self._build_ui()
         self._load_note()
+        self.refresh_header()
+        self.setMouseTracking(True)
 
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(self.settings.save_delay_ms())
         self._save_timer.timeout.connect(self.save_note)
+        self.controls(False)
 
     def set_save_delay(self, milliseconds: int):
         """Меняет паузу автосохранения на лету.
@@ -318,6 +417,11 @@ class StickyNote(QWidget):
         header_layout.addWidget(self.new_button)
 
         header_layout.addStretch(1)
+        self.save_warning = QLabel("⚠")
+        self.save_warning.setToolTip(i18n.tr("Ошибка сохранения"))
+        self.save_warning.setStyleSheet("color:#b42020; background:white")
+        self.save_warning.hide()
+        header_layout.addWidget(self.save_warning)
 
         self.close_button = QPushButton("\u00d7")
         self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -339,6 +443,10 @@ class StickyNote(QWidget):
         self.toolbar.setVisible(False)
 
         self.editor = QTextEdit(self)
+        from PySide6.QtGui import QFont
+        font = QFont("Segoe UI Variable")
+        font.setFamilies(["Segoe UI Variable","Segoe UI","Segoe UI Symbol"])
+        self.editor.setFont(font)
         self.editor.setFrameShape(QTextEdit.Shape.NoFrame)
         # Заливку отключаем: иначе viewport закрасит углы заметки своим
         # палитровым цветом поверх скруглённого фона окна.
@@ -482,6 +590,8 @@ class StickyNote(QWidget):
         self._apply_window_pin()
         self._ensure_on_screen()
         self._position_toolbar()
+        if getattr(self, "_registered", False):
+            self.visibility_changed.emit(self.note.id, True)
 
     def hideEvent(self, event):
         # Qt.Tool-окно с parent НЕ скрывается автоматически вместе с
@@ -490,6 +600,8 @@ class StickyNote(QWidget):
         # сам в своём hideEvent.
         self.toolbar.hide()
         super().hideEvent(event)
+        if getattr(self, "_registered", False):
+            self.visibility_changed.emit(self.note.id, False)
 
     def _ensure_on_screen(self):
         from PySide6.QtWidgets import QApplication
@@ -503,6 +615,8 @@ class StickyNote(QWidget):
         # т.к. self.frameGeometry() до первого show() ещё 640x480)
         w = self.note.width if self.note.width and self.note.width >= MIN_WIDTH else 380
         h = self.note.height if self.note.height and self.note.height >= MIN_HEIGHT else 300
+        if self.folded:
+            h = 48
         note_rect = QRect(self.note.x, self.note.y, w, h)
 
         # Если заметка по модели пригодна к использованию — синхронизируем
@@ -540,7 +654,7 @@ class StickyNote(QWidget):
         if x != self.note.x or y != self.note.y or w != self.note.width or h != self.note.height:
             self.setGeometry(x, y, w, h)
             self.note.x, self.note.y = x, y
-            self.note.width, self.note.height = w, h
+            self.note.width, self.note.height = w, (self.expanded_height if self.folded else h)
             try:
                 self.database.save_note(self.note)
             except DatabaseClosedError:
@@ -610,20 +724,30 @@ class StickyNote(QWidget):
         закрытой базе (штатный выход из приложения) последние правки
         терялись бы не только на диске, но и в памяти.
         """
+        if hasattr(self, "_save_timer"):
+            self._save_timer.stop()
         self.note.content = self.editor.toHtml()
         self.note.x, self.note.y = self.x(), self.y()
-        self.note.width, self.note.height = self.width(), self.height()
+        self.note.width, self.note.height = self.width(), (self.expanded_height if self.folded else self.height())
         try:
             self.database.save_note(self.note)
+            self.save_warning.hide()
+            self.saved.emit()
+            return True
         except DatabaseClosedError:
             # База закрыта — приложение завершается, писать больше некуда
             # и это не ошибка: не засоряем журнал трассировкой.
             logger.debug("Save skipped, database closed (note id=%s)", self.note.id)
         except Exception:
             logger.exception("Failed to save note id=%s", self.note.id)
+            self.save_warning.show()
+            return False
 
     def set_background_color(self, color: QColor):
         self.note.background_color = color.name()
+        self.refresh_header()
+        if abs(color.lightness()-QColor(self.note.text_color).lightness()) < 65:
+            self.set_text_color(self.ink())
         self._apply_editor_background(color)
         self.toolbar.set_background_color(color)
         self._refresh_picker_current()
@@ -750,7 +874,7 @@ class StickyNote(QWidget):
     def confirm_delete(self):
         # Подтверждение отключаемо: заметки часто создаются на один день, и
         # лишний диалог на каждую утомляет. По умолчанию всё же спрашиваем —
-        # удаление безвозвратное, а кнопка корзины рядом с «B».
+        # заметку можно вернуть из корзины.
         if not self.settings.confirm_delete():
             self.delete_requested.emit(self)
             return
@@ -758,7 +882,7 @@ class StickyNote(QWidget):
         answer = QMessageBox.question(
             self,
             i18n.tr("Удалить заметку"),
-            i18n.tr("Удалить эту заметку безвозвратно?"),
+            i18n.tr("Переместить заметку в корзину на 30 дней?"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -781,12 +905,16 @@ class StickyNote(QWidget):
 
     def reveal(self):
         """Показывает заметку и поднимает её поверх остальных окон."""
+        if self.folded:
+            self.fold()
         self.show()
         self.raise_()
         self.activateWindow()
         self.editor.setFocus()
 
     def begin_move(self, global_pos):
+        if self.locked:
+            return
         self._drag_offset = global_pos - self.pos()
         self._resize = None
 
@@ -795,7 +923,7 @@ class StickyNote(QWidget):
 
     def move_to(self, global_pos):
         if self._drag_offset is not None:
-            self.move(global_pos - self._drag_offset)
+            self.move(self.snap(global_pos - self._drag_offset))
             if self.toolbar.isVisible():
                 self._position_toolbar()
 
@@ -806,14 +934,19 @@ class StickyNote(QWidget):
             try:
                 self.database.save_note(self.note)
             except Exception:
+                self.save_warning.show()
                 logger.exception("Failed to save note position id=%s", self.note.id)
             return True
         return False
 
     def _hit_test(self, pos) -> int:
+        if self.locked or self.folded:
+            return 0
         return hit_test_dirs(pos, self.width(), self.height())
 
     def begin_resize(self, global_pos, dirs=None):
+        if self.locked or self.folded:
+            return
         if dirs is None:
             dirs = _SOUTH | _EAST
         self._resize = (
@@ -865,10 +998,11 @@ class StickyNote(QWidget):
             return False
         self._resize = None
         self.note.x, self.note.y = self.x(), self.y()
-        self.note.width, self.note.height = self.width(), self.height()
+        self.note.width, self.note.height = self.width(), (self.expanded_height if self.folded else self.height())
         try:
             self.database.save_note(self.note)
         except Exception:
+            self.save_warning.show()
             logger.exception("Failed to save note size id=%s", self.note.id)
         return True
 
@@ -879,6 +1013,32 @@ class StickyNote(QWidget):
         viewport), поэтому переводим их в координаты окна заметки.
         """
         etype = event.type()
+        if etype==QEvent.MouseButtonPress and event.button()==Qt.LeftButton and not self.locked and obj is self.editor.viewport():
+            c = self.editor.cursorForPosition(event.position().toPoint())
+            if c.positionInBlock()<=1 and c.block().text()[:2] in ("☐ ","☑ "):
+                self.editor.setTextCursor(c)
+                self.toolbar.format_text("task")
+                return True
+        if not self.locked and etype == QEvent.Wheel and event.modifiers() & Qt.ControlModifier:
+            self.toolbar.font_size_spin.stepBy(1 if event.angleDelta().y()>0 else -1)
+            return True
+        if not self.locked and etype == QEvent.KeyPress and event.key()==Qt.Key_V and event.modifiers()==(Qt.ControlModifier|Qt.ShiftModifier):
+            self.editor.insertPlainText(QApplication.clipboard().text())
+            return True
+        if etype==QEvent.MouseButtonPress and event.button()==Qt.LeftButton:
+            if event.modifiers() & Qt.AltModifier:
+                self.begin_move(event.globalPosition().toPoint())
+                return True
+            if event.modifiers() & Qt.ControlModifier:
+                from PySide6.QtCore import QUrl
+                from PySide6.QtGui import QDesktopServices
+                c = self.editor.cursorForPosition(event.position().toPoint())
+                c.select(QTextCursor.BlockUnderCursor)
+                import re
+                for m in re.finditer(r"https?://[^\s<>]+",c.selectedText()):
+                    if m.start() <= self.editor.cursorForPosition(event.position().toPoint()).positionInBlock() < m.end():
+                        QDesktopServices.openUrl(QUrl(m.group().rstrip(".,)")))
+                        return True
         if etype in (
             QEvent.Type.MouseMove,
             QEvent.Type.MouseButtonPress,
@@ -886,12 +1046,15 @@ class StickyNote(QWidget):
         ):
             if etype == QEvent.Type.MouseMove:
                 if self._resize is not None or self._drag_offset is not None:
-                    # Перетаскивание уже начато — отдаём событие окну целиком
-                    return False
+                    if self.resizing():
+                        self.apply_resize(event.globalPosition().toPoint())
+                    else:
+                        self.move_to(event.globalPosition().toPoint())
+                    return True
                 local = self._to_window_pos(obj, event.position().toPoint())
                 dirs = self._hit_test(local)
                 cursor = cursor_for_dirs(dirs)
-                self.setCursor(cursor or Qt.CursorShape.IBeamCursor)
+                self.editor.viewport().setCursor(cursor or Qt.CursorShape.IBeamCursor)
                 return False
 
             if etype == QEvent.Type.MouseButtonPress:
@@ -906,7 +1069,7 @@ class StickyNote(QWidget):
                 return False
 
             # MouseButtonRelease
-            if self.finish_resize():
+            if self.finish_resize() or self.finish_move():
                 return True
             return False
 
@@ -961,14 +1124,29 @@ class StickyNote(QWidget):
 
     def hide_note(self):
         """Сохраняем заметку перед скрытием"""
-        self.save_note()
-        self.hide()
+        if self.save_note() is not False:
+            self.hide()
+
+    def enterEvent(self,event):
+        super().enterEvent(event)
+        self.controls(True)
+
+    def leaveEvent(self,event):
+        super().leaveEvent(event)
+        self.controls(False)
+
+    def controls(self,active):
+        if not hasattr(self,"toolbar"):
+            return
+        for button in (self.toggle_button,self.close_button,self.new_button):
+            button.setVisible(active or self.toolbar.isVisible())
+        self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        radius = 10
+        radius = 13
         rect = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
         path = QPainterPath()
         path.addRoundedRect(rect, radius, radius)
@@ -976,7 +1154,7 @@ class StickyNote(QWidget):
         painter.fillPath(path, QColor(self.note.background_color))
 
         border = QColor(self.note.background_color).darker(120)
-        painter.setPen(border)
+        painter.setPen(self.ink() if self.underMouse() else border)
         painter.drawPath(path)
 
         # Углы остаются прозрачными за счёт WA_TranslucentBackground — тогда

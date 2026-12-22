@@ -11,16 +11,19 @@ from PySide6.QtWidgets import (
     QGridLayout, QLabel, QPushButton, QSlider, QSpinBox, QWidget,
 )
 
+from PySide6.QtCore import QEvent, QPropertyAnimation
+from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QTextListFormat, QTextCharFormat, QTextCursor
 from services import i18n
 from widgets.color_picker import ColorPopup
 
 # Высота одной кнопки. Меньше 24 — у B/A/«14» текст уезжает вверх из-за
 # центровки относительно обрезанного sizeHint, больше — панель становится
 # выше, чем нужно для такого количества элементов.
-BTN_H = 24
+BTN_H = 32
 
 # Радиус скругления самой панели.
-PANEL_RADIUS = 8
+PANEL_RADIUS = 14
 
 # Цветовой образец рисуется прямо в paintEvent кнопки. Любые вложенные
 # виджеты внутри QPushButton сдвигаются непредсказуемо: setFixedSize родителя
@@ -126,22 +129,22 @@ class Toolbar(QWidget):
         # остаются квадратными (проверено рендером на цветную подложку).
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         grid = QGridLayout(self)
-        grid.setContentsMargins(8, 6, 8, 6)
+        grid.setContentsMargins(14, 14, 14, 14)
         grid.setHorizontalSpacing(4)
-        grid.setVerticalSpacing(4)
+        grid.setVerticalSpacing(10)
         # Фон панели рисуется в paintEvent, а не через QSS: у top-level окна
         # border-radius из стилей не делает углы прозрачными — они всё равно
         # заливаются фоном окна (проверено рендером на цветную подложку).
-        self.setStyleSheet(
+        self.panel_style = (
             "Toolbar { color: #1f1f1f; }"
             "QPushButton { color: #1f1f1f; background: #ffffff;"
-            " border: 1px solid rgba(0,0,0,95); border-radius: 5px;"
+            " border: 1px solid rgba(0,0,0,32); border-radius: 5px;"
             " padding: 0 6px;"
             " font-size: 12px; }"
             "QPushButton:hover { background: #f0f0f2; border-color: #1a1a1a; }"
             "QPushButton:pressed { background: #e2e2e6; }"
-            "QPushButton:checked { background: #ffe07a;"
-            " border: 1px solid #a97c00; }"
+            "QPushButton:checked { background: #c8efe1;"
+            " border: 1px solid #319985; }"
             "QPushButton#boldButton { font-weight: 700; font-size: 13px;"
             " padding: 0; }"
             "QPushButton#stepButton { font-size: 14px; font-weight: 700;"
@@ -153,7 +156,7 @@ class Toolbar(QWidget):
             "QPushButton#deleteButton:pressed { background: #a52f23; }"
             "QSpinBox, QLabel { color: #1f1f1f; font-size: 12px; }"
             "QSpinBox { background: #ffffff;"
-            " border: 1px solid rgba(0,0,0,95); border-radius: 5px;"
+            " border: 1px solid rgba(0,0,0,32); border-radius: 5px;"
             " padding: 0 4px;"
             " min-width: 36px; }"
             "QSlider::groove:horizontal { height: 4px; background: #d6d6d9;"
@@ -161,7 +164,7 @@ class Toolbar(QWidget):
             "QSlider::handle:horizontal { width: 12px; margin: -4px 0;"
             " background: #ffffff; border: 1px solid #6f6f6f;"
             " border-radius: 6px; }"
-            "QSlider::sub-page:horizontal { background: #c99a00;"
+            "QSlider::sub-page:horizontal { background: #267664;"
             " border-radius: 2px; }"
         )
 
@@ -171,6 +174,7 @@ class Toolbar(QWidget):
         # в её paintEvent напрямую через QPainter: любые вложенные виджеты
         # внутри QPushButton сдвигаются по-разному в зависимости от того,
         # кто первым зовёт setFixedSize/move.
+        self.apply_theme()
         self.background_button = _SwatchButton()
         self.background_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.background_button.setFixedSize(40, BTN_H)
@@ -202,9 +206,7 @@ class Toolbar(QWidget):
         # соседей. Одинаковый кегль выравнивает базовые линии сам; подгонять
         # padding-top не нужно и вредно — он ломает симметрию сверху/снизу.
         self.font_size_spin.setStyleSheet(
-            "QSpinBox { background: #ffffff;"
-            " border: 1px solid rgba(0,0,0,95); border-radius: 5px;"
-            " font-size: 13px; padding: 0 4px;"
+            "QSpinBox { font-size: 13px; padding: 0 4px;"
             " min-width: 36px; }"
             "QSpinBox::up-button, QSpinBox::down-button { width: 0; height: 0; }"
         )
@@ -229,6 +231,13 @@ class Toolbar(QWidget):
         self.bold_button.setFixedSize(BTN_H, BTN_H)
         self.bold_button.toggled.connect(self.bold_toggled)
         grid.addWidget(self.bold_button, 0, 5)
+        for column, color in [(6,"#FAFAF7"),(7,"#292B30")]:
+            swatch = QPushButton()
+            swatch.setFixedSize(30,30)
+            swatch.setStyleSheet("border:1px solid #aeb8b6;border-radius:15px;background:"+color)
+            swatch.clicked.connect(lambda _,v=color:self.background_color_selected.emit(QColor(v)))
+            grid.addWidget(swatch,0,column)
+        self.swatches = [grid.itemAtPosition(0,i).widget() for i in (6,7)]
 
         # Закрепление стоит перед «Удалить»: часто используемую кнопку
         # ставим ближе к центру, а удаление остаётся на отлёте справа.
@@ -243,7 +252,7 @@ class Toolbar(QWidget):
         # Подсказку обновляем после отправки сигнала наружу, чтобы текст
         # соответствовал новому состоянию, а не предыдущему.
         self.pin_button.toggled.connect(self._update_pin_tooltip)
-        grid.addWidget(self.pin_button, 0, 6)
+        grid.addWidget(self.pin_button, 2, 6)
 
         self.delete_button = QPushButton()
         self.delete_button.setObjectName("deleteButton")
@@ -252,7 +261,7 @@ class Toolbar(QWidget):
         self.delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.delete_button.setFixedSize(BTN_H + 4, BTN_H)
         self.delete_button.clicked.connect(self.delete_requested)
-        grid.addWidget(self.delete_button, 0, 7)
+        grid.addWidget(self.delete_button, 2, 7)
 
         # --- нижняя строка: прозрачность ------------------------------
         self.opacity_title = QLabel()
@@ -263,19 +272,50 @@ class Toolbar(QWidget):
         self.opacity_slider.setRange(20, 100)
         self.opacity_slider.setValue(100)
         self.opacity_slider.setMinimumWidth(60)
-        self.opacity_slider.setMaximumWidth(110)
+        self.opacity_slider.setMaximumWidth(190)
         self.opacity_slider.setFixedHeight(BTN_H)
         self.opacity_slider.valueChanged.connect(self._update_opacity_label)
         self.opacity_slider.valueChanged.connect(self.opacity_changed)
-        grid.addWidget(self.opacity_slider, 1, 2, 1, 3)
+        grid.addWidget(self.opacity_slider, 1, 2, 1, 4)
 
         self.opacity_label = QLabel("100%")
         self.opacity_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
         self.opacity_label.setMinimumWidth(34)
-        grid.addWidget(self.opacity_label, 1, 5, 1, 2)
+        grid.addWidget(self.opacity_label, 1, 6, 1, 2)
 
+        self.edit_controls = [self.bold_button, self.font_size_spin, self.font_minus,
+                              self.font_plus, self.text_color_button,self.background_button]
+        for col, (name, action) in enumerate([
+            ("I", "Italic"), ("U","Underline"), ("S","StrikeOut"), ("•","Disc"),
+            ("1.","Decimal"), ("☐","task")]):
+            button = QPushButton(name)
+            button.setFixedSize(32,32)
+            button.setStyleSheet("padding:0;font-size:15px")
+            font = button.font()
+            font.setItalic(action=="Italic")
+            font.setUnderline(action=="Underline")
+            font.setStrikeOut(action=="StrikeOut")
+            if action=="task":
+                font.setFamily("Segoe UI Symbol")
+            button.setFont(font)
+            button.setObjectName(action)
+            button.clicked.connect(lambda _,a=action:self.format_text(a))
+            grid.addWidget(button, 2, col)
+            self.edit_controls.append(button)
+        self.edit_controls.extend(self.swatches)
+        self.lock = QPushButton()
+        self.lock.setCheckable(True)
+        self.lock.toggled.connect(lambda checked: self.parent().set_locked(checked))
+        self.duplicate = QPushButton()
+        self.duplicate.clicked.connect(lambda: self.parent().duplicate_requested.emit(self.parent()))
+        self.reset = QPushButton()
+        self.reset.clicked.connect(self.reset_size)
+        self.edit_controls.append(self.reset)
+        for b,col,span in ((self.lock,0,3),(self.duplicate,3,3),(self.reset,6,2)):
+            b.setMinimumHeight(30)
+            grid.addWidget(b,3,col,1,span)
         for column in range(8):
             grid.setColumnStretch(column, 0)
 
@@ -288,6 +328,20 @@ class Toolbar(QWidget):
         self.adjustSize()
         self.setFixedSize(self.sizeHint())
 
+    def apply_theme(self):
+        dark = QApplication.palette().window().color().lightness() < 128
+        style = self.panel_style
+        self.panel_color = QColor("#25292e" if dark else "#fafafa")
+        if dark:
+            for light, replacement in (("#1f1f1f","#f4f6f7"),("#ffffff","#373e45"),
+                    ("#f0f0f2","#475059"),("#e2e2e6","#4b565f"),("#c8efe1","#22665a"),
+                    ("#d6d6d9","#626b71"),("#267664","#49b397")):
+                style = style.replace(light,replacement)
+        if self.styleSheet() != style:
+            self.setStyleSheet(style)
+        if hasattr(self, "pin_button"):
+            self.pin_button.setIcon(pin_icon("#ffffff" if dark else "#1f1f1f"))
+
     def paintEvent(self, event):
         """Скруглённый фон панели — вручную, чтобы углы были с гладким краем."""
         painter = QPainter(self)
@@ -297,7 +351,7 @@ class Toolbar(QWidget):
             QRectF(0.5, 0.5, self.width() - 1, self.height() - 1),
             PANEL_RADIUS, PANEL_RADIUS,
         )
-        painter.fillPath(path, QColor("#fafafa"))
+        painter.fillPath(path, self.panel_color)
         painter.setPen(QColor(0, 0, 0, 110))
         painter.drawPath(path)
 
@@ -308,6 +362,12 @@ class Toolbar(QWidget):
         чем пересоздать: пересоздание потеряло бы подобранный размер и
         положение относительно заметки.
         """
+        self.lock.setText(i18n.tr("Блокировка"))
+        self.duplicate.setText(i18n.tr("Дублировать"))
+        self.reset.setText(i18n.tr("Размер"))
+        self.reset.setToolTip(i18n.tr("Размер по умолчанию"))
+        for button,label in zip(self.edit_controls[6:12],("Курсив","Подчёркнутый","Зачёркнутый","Список","Нумерация","Задача")):
+            button.setToolTip(i18n.tr(label))
         self.background_button.setToolTip(i18n.tr("Цвет фона"))
         self.text_color_button.setToolTip(i18n.tr("Цвет текста"))
         self.font_minus.setToolTip(i18n.tr("Уменьшить текст"))
@@ -329,6 +389,7 @@ class Toolbar(QWidget):
     # --- синхронизация состояния --------------------------------------
     def set_background_color(self, color: QColor):
         name = color.name()
+        self._current_background = QColor(color)
         self.background_button.set_swatch_color(color)
         self.background_button.setToolTip(
             i18n.tr("Цвет фона — %s") % name.upper()
@@ -336,10 +397,12 @@ class Toolbar(QWidget):
 
     def set_text_color(self, color: QColor):
         name = color.name()
+        self._current_text = QColor(color)
+        backdrop = "#25292e" if color.lightness() > 150 else "#ffffff"
         self.text_color_button.setStyleSheet(
             "color: %s; font-weight: 700; font-size: 13px; padding: 0;"
-            " background: #ffffff; border: 1px solid rgba(0,0,0,95);"
-            " border-radius: 5px;" % name
+            " background: %s; border: 1px solid rgba(0,0,0,32);"
+            " border-radius: 5px;" % (name,backdrop)
         )
         self.text_color_button.setToolTip(
             i18n.tr("Цвет текста — %s") % name.upper()
@@ -413,7 +476,8 @@ class Toolbar(QWidget):
         if current is not None:
             popup.set_current(current)
         popup.color_selected.connect(signal)
-        popup.destroyed.connect(self._forget_popup)
+        popup.finished.connect(self._forget_popup)
+        popup.finished.connect(popup.deleteLater)
         self._popup = popup
         self._place_popup(popup, anchor)
 
@@ -424,11 +488,74 @@ class Toolbar(QWidget):
             popup.close()
 
     def _forget_popup(self, *_args):
-        self._popup = None
+        if self.sender() is self._popup:
+            self._popup = None
+
+    def reset_size(self):
+        w = self.parent()
+        if w.folded:
+            w.fold()
+        defaults = w.settings.note_defaults()
+        w.resize(defaults['width'], defaults['height'])
+        w.save_note()
+
+    def format_text(self,action):
+        editor = self.parent().editor
+        c = editor.textCursor()
+        if action in ("Disc","Decimal"):
+            c.createList(getattr(QTextListFormat.Style,"List"+action))
+        elif action=="task":
+            c.movePosition(QTextCursor.StartOfBlock)
+            marker = c.block().text()[:2]
+            if marker in ("☐ ","☑ "):
+                c.movePosition(QTextCursor.NextCharacter,QTextCursor.KeepAnchor,2)
+            c.insertText("☑ " if marker=="☐ " else "☐ ")
+            editor.setTextCursor(c)
+        else:
+            fmt = QTextCharFormat()
+            getattr(fmt,"setFont"+action)(not getattr(editor.currentCharFormat(),"font"+action)())
+            editor.mergeCurrentCharFormat(fmt)
+        editor.setFocus()
+
+    def showEvent(self,event):
+        self.apply_theme()
+        super().showEvent(event)
+        QApplication.instance().installEventFilter(self)
+        parent = self.parent()
+        if parent and hasattr(parent,"settings") and parent.settings.settings.value("animations",True,type=bool):
+            self.fade = getattr(self,"fade",None) or QPropertyAnimation(self,b"windowOpacity",self)
+            self.fade.stop()
+            self.fade.setDuration(135)
+            self.fade.setStartValue(0.35)
+            self.fade.setEndValue(1.)
+            self.fade.start()
+
+    def eventFilter(self,obj,event):
+        if event.type()==QEvent.ApplicationDeactivate:
+            self.hide()
+        elif event.type()==QEvent.KeyPress and event.key()==Qt.Key_Escape and not self._popup:
+            self.hide()
+            return True
+        elif event.type()==QEvent.MouseButtonPress and isinstance(obj,QWidget):
+            # The palette is a separate Qt.Popup window, not a child in
+            # the toolbar's window hierarchy. Let it receive the full click.
+            if obj.window() in (self, self._popup):
+                return False
+            if obj is getattr(self.parent(), "toggle_button", None):
+                return False
+            if not QApplication.activeModalWidget():
+                self.hide()
+        return False
 
     def hideEvent(self, event):
+        QApplication.instance().removeEventFilter(self)
+        if hasattr(self,"fade"):
+            self.fade.stop()
+            self.setWindowOpacity(1.)
         self._close_popup()
         super().hideEvent(event)
+        if hasattr(self.parent(),"controls"):
+            self.parent().controls(self.parent().underMouse())
 
     @staticmethod
     def _place_popup(popup: ColorPopup, anchor: QWidget):

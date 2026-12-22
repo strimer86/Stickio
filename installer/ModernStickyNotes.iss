@@ -9,7 +9,7 @@
 ; это проверяет. Иначе инсталлятор и exe будут рассказывать о себе разное.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.0"
+  #define MyAppVersion "2.0.0"
 #endif
 
 #define MyAppName      "Stickio"
@@ -61,6 +61,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; Приложение может висеть в трее с загруженными библиотеками — Setup
 ; закрывает его через Restart Manager, иначе файлы не перезаписать.
 CloseApplications=yes
+; Ask for a normal exit before replacing or uninstalling running files.
+AppMutex=Local\stickio_app_unique_key
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -91,14 +93,6 @@ Name: "{autodesktop}\{#MyAppName}";         Filename: "{app}\{#MyAppExeName}"; T
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 
-[UninstallDelete]
-Type: filesandordirs; Name: "{app}"
-
-[UninstallRun]
-; Приложение могло остаться висеть в трее с залоченной базой — снимаем
-; процесс до удаления файлов, иначе WAL/SHM-файлы не дадут почистить каталог.
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: runhidden skipifdoesntexist; RunOnceId: "KillStickio"
-
 [Code]
 // Уборка следов, которые не лежат в каталоге установки:
 //   - ключ автозапуска HKCU\Run\Stickio: без него Windows при каждом логоне
@@ -123,7 +117,7 @@ begin
       if MsgBox('Удалить заметки и журналы приложения?' + #13#10 + #13#10 +
                 DataDir + #13#10 + #13#10 +
                 'Нажмите «Нет», чтобы сохранить данные для повторной установки.',
-                mbConfirmation, MB_YESNO) = IDYES then
+                mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
         DelTree(DataDir, True, True, True);
     end;
   end;

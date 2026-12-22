@@ -219,17 +219,34 @@ class Settings:
     def set_save_delay_ms(self, value: int):
         self.settings.setValue("save_delay_ms", int(value))
 
+    def autostart_blocked(self) -> bool:
+        # Windows owns this setting. Never override a user decision in Task Manager.
+        if sys.platform != "win32":
+            return False
+        import winreg
+        path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                value, kind = winreg.QueryValueEx(key, APP_NAME)
+                return kind == winreg.REG_BINARY and bool(value) and value[0] in (3, 7)
+        except OSError:
+            return False
+
     def autostart_enabled(self) -> bool:
-        return self.settings.value("autostart", False, type=bool)
+        run = QSettings(RUN_KEY, QSettings.Format.NativeFormat)
+        return run.value(APP_NAME, "") == app_command()
 
     def set_autostart(self, enabled: bool):
-        self.settings.setValue("autostart", enabled)
         try:
             run = QSettings(RUN_KEY, QSettings.Format.NativeFormat)
             if enabled:
                 run.setValue(APP_NAME, app_command())
             else:
                 run.remove(APP_NAME)
+            run.sync()
+            if run.status() != QSettings.Status.NoError or self.autostart_enabled() != enabled:
+                raise OSError("Windows Run")
+            self.settings.setValue("autostart", enabled)
             logger.info("Autostart %s", "enabled" if enabled else "disabled")
         except Exception:
             # Реестр может быть недоступен (политика, права) — не роняем UI,

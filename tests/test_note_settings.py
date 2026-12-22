@@ -314,6 +314,9 @@ class SettingsDialogNoteTests(SettingsIsolationMixin, unittest.TestCase):
         from PySide6.QtWidgets import QLineEdit
 
         dialog = self._dialog()
+        dialog.tabs.setCurrentIndex(1)
+        dialog.show()
+        self.addCleanup(dialog.close)
         dialog.adjustSize()
         for spin in (dialog.width_spin, dialog.height_spin):
             field = spin.findChild(QLineEdit)
@@ -330,6 +333,9 @@ class SettingsDialogNoteTests(SettingsIsolationMixin, unittest.TestCase):
         from PySide6.QtCore import QPoint
 
         dialog = self._dialog()
+        dialog.tabs.setCurrentIndex(1)
+        dialog.show()
+        self.addCleanup(dialog.close)
         dialog.adjustSize()
         row_right = (
             dialog.height_spin.mapTo(dialog, QPoint(0, 0)).x()
@@ -342,6 +348,9 @@ class SettingsDialogNoteTests(SettingsIsolationMixin, unittest.TestCase):
         from PySide6.QtCore import QPoint
 
         dialog = self._dialog()
+        dialog.tabs.setCurrentIndex(1)
+        dialog.show()
+        self.addCleanup(dialog.close)
         dialog.adjustSize()
         column_left = dialog.font_size_spin.mapTo(dialog, QPoint(0, 0)).x()
         self.assertEqual(

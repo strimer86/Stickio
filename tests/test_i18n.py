@@ -49,6 +49,8 @@ SOURCE_FILES = (
     "widgets/search_window.py",
     "widgets/sticky_note.py",
     "widgets/toolbar.py",
+    "widgets/center.py",
+    "widgets/version_check.py",
     "models/note.py",
     "database/database.py",
 )

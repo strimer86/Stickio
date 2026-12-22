@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
-    QGridLayout,
+    QGridLayout, QTabWidget,
     QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QSpinBox,
     QSystemTrayIcon, QVBoxLayout, QWidget,
 )
@@ -104,7 +104,33 @@ class SettingsDialog(QDialog):
         self.setMinimumWidth(380)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Stickio"))
+        layout.setContentsMargins(18,16,18,16)
+        layout.setSpacing(14)
+        self.setMinimumWidth(460)
+        self.setStyleSheet("""
+            QDialog {font:10pt 'Segoe UI'}
+            QTabWidget::pane {border:0}
+            QTabBar::tab {padding:9px 13px;border-bottom:2px solid transparent}
+            QTabBar::tab:selected {border-bottom:2px solid #30947e}
+            QCheckBox {spacing:8px}
+            QDialogButtonBox QPushButton:hover {border-color:#30947e}
+            QLineEdit,QComboBox,QSpinBox {border:1px solid palette(mid);border-radius:6px;padding:3px}
+            QDialogButtonBox QPushButton {border:1px solid palette(mid);border-radius:6px;padding:6px 12px}
+            QDialogButtonBox QPushButton:default {background:#256758;color:white}
+        """)
+        self.preview = QLabel("Stickio")
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setFixedHeight(46)
+        layout.addWidget(self.preview)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs)
+        general, appearance, shortcuts = (QVBoxLayout() for _ in range(3))
+        for page_layout in (general, appearance, shortcuts):
+            page = QWidget()
+            page.setLayout(page_layout)
+            page_layout.setContentsMargins(4,14,4,8)
+            page_layout.setSpacing(12)
+            self.tabs.addTab(page,"")
 
         # Галки и строку с интервалом заворачиваем в тот же левый контейнер,
         # что и сетки: у диалога есть минимальная ширина, но окно шире её,
@@ -142,6 +168,15 @@ class SettingsDialog(QDialog):
         self.autostart.setChecked(settings.autostart_enabled())
         self._register(self.autostart, "text", "Запускать вместе с Windows")
         toggles.addWidget(self.autostart)
+        self.startup_warning = QLabel()
+        self.startup_warning.setWordWrap(True)
+        self.startup_warning.setMaximumWidth(410)
+        self._register(self.startup_warning,"text",
+                       "Windows отключила автозапуск. Включите Stickio в разделе «Автозагрузка» диспетчера задач.")
+        toggles.addWidget(self.startup_warning)
+        blocked = settings.autostart_blocked()
+        self.startup_warning.setVisible(blocked and self.autostart.isChecked())
+        self.autostart.toggled.connect(lambda checked:self.startup_warning.setVisible(blocked and checked))
 
         # Подпись держим короткой: QCheckBox не умеет переносить текст, и
         # длинный вариант («Спрашивать перед удалением заметки», 432 px)
@@ -154,7 +189,7 @@ class SettingsDialog(QDialog):
         self._register(
             self.confirm_delete, "tooltip",
             "Показывать запрос перед удалением заметки.\n"
-            "Удаление безвозвратное, поэтому по умолчанию запрос включён.",
+            "Заметки хранятся в корзине 30 дней.",
         )
         toggles.addWidget(self.confirm_delete)
 
@@ -190,25 +225,26 @@ class SettingsDialog(QDialog):
         toggles_row = QHBoxLayout()
         toggles_row.addLayout(toggles)
         toggles_row.addStretch(1)
-        layout.addLayout(toggles_row)
+        general.addLayout(toggles_row)
 
-        layout.addWidget(self._separator())
-        self.note_section = QLabel()
+        self.note_section = QLabel(self)
         self._register(self.note_section, "text", "Новая заметка")
-        layout.addWidget(self.note_section)
+        self.note_section.hide()
 
         saved_note = settings.note_defaults()
         note_grid = QGridLayout()
+        label_row = 0
         # Подписи одной ширины — иначе поля встают лесенкой: «Цвет текста:»
         # короче «Размер шрифта:», и колонка значений гуляет вслед за самым
         # длинным текстом.
         for text in (
-            "Цвет фона:", "Цвет текста:", "Размер шрифта:", "Ширина заметки:",
+            "Цвет фона:", "Цвет текста:", "Размер шрифта:", "Размер заметки:",
         ):
             label = QLabel()
             label.setFixedWidth(LABEL_COLUMN_WIDTH)
             self._register(label, "text", text)
-            note_grid.addWidget(label, note_grid.rowCount(), 0)
+            note_grid.addWidget(label, label_row, 0)
+            label_row += 1
         self.background_button = _ColorButton(for_text=False)
         self.background_button.set_color(QColor(saved_note["background_color"]))
         self.background_button.setFixedWidth(FIELD_COLUMN_WIDTH)
@@ -231,7 +267,7 @@ class SettingsDialog(QDialog):
         # независимых числа.
         self.width_spin, self.height_spin = self._size_spins(saved_note)
         for spin in (self.width_spin, self.height_spin):
-            self._register(spin, "suffix", " пт")
+            self._register(spin, "suffix", " px")
         self._register(
             self.width_spin, "tooltip", "Ширина новой заметки в пикселях."
         )
@@ -240,17 +276,17 @@ class SettingsDialog(QDialog):
         )
         size_row = self._size_row(self.width_spin, self.height_spin)
         note_grid.addLayout(size_row, 3, 1)
-        layout.addLayout(self._left_aligned(note_grid))
+        appearance.addLayout(self._left_aligned(note_grid))
 
         self.note_hint = QLabel()
-        self.note_hint.setStyleSheet("color: #666666; font-size: 11px;")
+        self.note_hint.setStyleSheet("color: palette(text); font-size: 12px;")
         self._register(self.note_hint, "text", "Относится только к новым заметкам.")
-        layout.addWidget(self.note_hint)
+        appearance.addWidget(self.note_hint)
+        appearance.addStretch()
 
-        layout.addWidget(self._separator())
-        self.hotkeys_section = QLabel()
+        self.hotkeys_section = QLabel(self)
         self._register(self.hotkeys_section, "text", "Горячие клавиши")
-        layout.addWidget(self.hotkeys_section)
+        self.hotkeys_section.hide()
 
         grid = QGridLayout()
         saved = settings.hotkeys()
@@ -265,17 +301,34 @@ class SettingsDialog(QDialog):
             edit.set_shortcut(saved.get(name, ""))
             grid.addWidget(edit, row, 1)
             self._edits[name] = edit
-        layout.addLayout(self._left_aligned(grid))
+        shortcuts.addLayout(self._left_aligned(grid))
 
         self.hint = QLabel()
         self.hint.setWordWrap(True)
-        self.hint.setStyleSheet("color: #666666; font-size: 11px;")
+        self.hint.setStyleSheet("color: palette(text); font-size: 12px;")
         self._register(
             self.hint, "text",
             "Клавиша назначается при фокусе в поле. Backspace — снять. "
             "Нужен модификатор: Ctrl, Alt, Shift или Win.",
         )
-        layout.addWidget(self.hint)
+        shortcuts.addWidget(self.hint)
+        shortcuts.addStretch()
+        for control in (self.background_button,self.text_button):
+            control.color_changed.connect(self.preview_note)
+        self.font_size_spin.valueChanged.connect(self.preview_note)
+        self.preview_note()
+        self.theme = QComboBox()
+        self.theme.addItems(["","",""])
+        self.theme.setCurrentIndex(settings.settings.value("theme",0,type=int))
+        general.addWidget(self.theme)
+        self.options = {}
+        for key,label in (("animations","Анимации"),("center_click","По клику в трее открывать список")):
+            box = QCheckBox()
+            self._register(box,"text",label)
+            box.setChecked(settings.settings.value(key,True,type=bool))
+            self.options[key] = box
+            general.addWidget(box)
+        general.addStretch()
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
@@ -297,6 +350,10 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.buttons)
 
         self.retranslate()
+
+    def preview_note(self,*_):
+        self.preview.setStyleSheet("border-radius:10px;background:%s;color:%s;font:600 %dpt 'Segoe UI'" %
+            (self.background_button.color().name(),self.text_button.color().name(),min(24,self.font_size_spin.value())))
 
     def _register(self, widget, attribute: str, source: str, suffix: str = ""):
         """Запоминает подпись, которую надо переставить при смене языка.
@@ -322,6 +379,10 @@ class SettingsDialog(QDialog):
                 widget.setToolTip(text)
             elif attribute == "suffix":
                 widget.setSuffix(text)
+        for idx,text in enumerate(("Общие","Новая заметка","Горячие клавиши")):
+            self.tabs.setTabText(idx,i18n.tr(text))
+        for idx,text in enumerate(("Системная тема","Светлая тема","Тёмная тема")):
+            self.theme.setItemText(idx,i18n.tr(text))
         for standard, source in self._standard_buttons:
             self.buttons.button(standard).setText(i18n.tr(source))
 
@@ -421,6 +482,10 @@ class SettingsDialog(QDialog):
                 self.width_spin.setValue(value)
             elif name == "height":
                 self.height_spin.setValue(value)
+        self.preview_note()
+        self.theme.setCurrentIndex(0)
+        for option in self.options.values():
+            option.setChecked(True)
         self.confirm_delete.setChecked(True)
         self.save_delay_spin.setValue(DEFAULT_SAVE_DELAY_MS)
 
@@ -492,6 +557,9 @@ class SettingsDialog(QDialog):
                 )
                 return
 
+        self._settings.settings.setValue("theme",self.theme.currentIndex())
+        for key,box in self.options.items():
+            self._settings.settings.setValue(key,box.isChecked())
         self._settings.set_confirm_delete(self.confirm_delete.isChecked())
         self._settings.set_save_delay_ms(self.save_delay_spin.value())
         self._settings.set_note_defaults(self.note_settings())
@@ -529,10 +597,13 @@ class App:
         # пересобирать меню трея и не трогать окна, когда язык не менялся.
         self._language = i18n.current_language()
         self.settings = Settings()
+        self.apply_theme()
         self.database = Database()
         # Настройки передаём менеджеру: из них берётся вид новой заметки и
         # то, спрашивать ли подтверждение удаления.
         self.manager = NoteManager(self.database, settings=self.settings)
+        self.manager.write_failed.connect(lambda: QMessageBox.warning(
+            None, "Stickio", i18n.tr("Ошибка сохранения")))
         self.tray = None
         self._tray_action_new = None
         self._tray_action_toggle = None
@@ -543,6 +614,13 @@ class App:
         # App не является QObject, поэтому родителя не передаём — владение
         # остаётся за этим атрибутом, время жизни совпадает с приложением.
         self.hotkeys = GlobalHotkeys()
+
+    def apply_theme(self):
+        hints = self.app.styleHints()
+        if hasattr(hints,"setColorScheme"):
+            schemes = [Qt.ColorScheme.Unknown,Qt.ColorScheme.Light,Qt.ColorScheme.Dark]
+            index = self.settings.settings.value("theme",0,type=int)
+            hints.setColorScheme(schemes[index if index in range(3) else 0])
 
     def _save_all(self, *args):
         """Сохраняет геометрию и контент всех заметок — вызывается при выходе/перезагрузке.
@@ -576,8 +654,10 @@ class App:
         except Exception:
             logger.exception("Failed to connect commitDataRequest")
         self.manager.load_all()
+        from widgets.center import Desktop
+        self.desktop = Desktop(self)
 
-        if not self.manager.windows:
+        if self.database.first_run and not self.manager.windows:
             self.manager.create_note()
 
     def _add_app_shortcut(self, key: str, sequence: str, callback) -> bool:
@@ -660,7 +740,7 @@ class App:
         """
         if self.tray is None:
             return
-        total = len(self.manager.windows)
+        total = len(self.manager.windows) + len(getattr(self.manager, "dormant", ()))
         visible = len([w for w in self.manager.windows.values() if w.isVisible()])
         self.tray.setToolTip(
             i18n.tr("%s\nВидимых: %d") % (notes_count_label(total), visible)
@@ -730,6 +810,9 @@ class App:
         посмотреть его пункты — можно.
         """
         menu = QMenu()
+        menu.setStyleSheet("QMenu{padding:6px} QMenu::item{padding:7px 22px;border-radius:6px} QMenu::item:selected{background:#256758;color:white}")
+        menu.addAction(i18n.tr("Все заметки"), lambda: self.desktop.open())
+        menu.addAction(i18n.tr("Проверить обновления"), lambda: self.check_version())
 
         # Подписи с комбинациями ставятся в _refresh_hotkey_labels: после
         # переназначения текст меню должен меняться вместе с ними.
@@ -802,9 +885,20 @@ class App:
     # Всё это живёт в меню трея, а не в настройках: это действия «сделать
     # сейчас», а не параметры, которые сохраняются между запусками.
 
+    def flush_pending(self):
+        for window in list(self.manager.windows.values()):
+            if window._save_timer.isActive() or not window.save_warning.isHidden():
+                if window.save_note() is False:
+                    QMessageBox.warning(None, "Stickio", i18n.tr("Ошибка сохранения"))
+                    return False
+        return True
+
+    def current_notes(self):
+        return self.database.get_all_notes() if App.flush_pending(self) else []
+
     def _notes_or_warn(self):
         """Все заметки из базы. None — заметок нет, показали предупреждение."""
-        notes = self.database.get_all_notes()
+        notes = self.current_notes()
         if notes:
             return notes
         QMessageBox.information(
@@ -818,6 +912,14 @@ class App:
         path, _ = QFileDialog.getSaveFileName(
             None, caption, name, filters
         )
+        if path:
+            from pathlib import Path
+            dest = Path(path).resolve()
+            live = Path(self.database.path).resolve()
+            if dest in [live, Path(str(live)+"-wal"), Path(str(live)+"-shm")] or (
+                    dest.exists() and dest.samefile(live)):
+                QMessageBox.warning(None, "Stickio", i18n.tr("Запись в рабочую базу запрещена. Выберите другой файл."))
+                return ""
         return path
 
     def _export_json(self):
@@ -928,6 +1030,8 @@ class App:
         if not path:
             return
         try:
+            if not self.flush_pending():
+                return
             transfer.backup_database(self.database, path)
         except Exception as exc:
             logger.exception("Failed to back up database to %s", path)
@@ -948,7 +1052,7 @@ class App:
         Диалог показываем только в крайнем случае — из-за него приложение
         оказывается поверх остальных окон, а результат читается и в трее.
         """
-        logger.info("%s: %s", title, message.replace("\n", " "))
+        logger.info("Notification: %s", title)
         if self.tray is not None and self.tray.isSystemTrayAvailable():
             self.tray.showMessage(
                 "Stickio — " + title,
@@ -964,9 +1068,12 @@ class App:
             QSystemTrayIcon.ActivationReason.Trigger,
             QSystemTrayIcon.ActivationReason.DoubleClick,
         ):
-            # Клик по иконке: циклический показ заметок по одной.
+            # По умолчанию открываем центр заметок.
             # (Ctrl+Shift+H остался за режимом «показать/скрыть все».)
-            self.manager.show_one()
+            if self.settings.settings.value("center_click", True, type=bool):
+                self.desktop.open()
+            else:
+                self._show_one_and_refresh()
 
     # --- поиск ---------------------------------------------------------
 
@@ -985,7 +1092,7 @@ class App:
             window = SearchWindow()
             # Провайдер, а не снимок списка: заметки создаются и удаляются,
             # а окно поиска живёт между вызовами.
-            window.set_notes_provider(self.database.get_all_notes)
+            window.set_notes_provider(self.current_notes)
             window.note_activated.connect(self._focus_note)
             self._search_window = window
         return self._search_window
@@ -997,6 +1104,8 @@ class App:
         открыто. Тогда просто ничего не делаем — падать из-за этого нельзя,
         поиск остаётся рабочим для остальных результатов.
         """
+        if hasattr(self.manager,"dormant") and note_id not in self.manager.windows and note_id not in self.manager.dormant:
+            return
         window = self.manager.windows.get(note_id)
         if window is None:
             note = None
@@ -1021,6 +1130,10 @@ class App:
             # Заметку открыли, но подсветить нечего (текст изменили после
             # поиска) — окно всё равно всплыло бы, а курсор стоял бы не там.
             window.clear_highlight()
+
+    def check_version(self, parent=None):
+        from widgets.version_check import VersionCheck
+        VersionCheck(parent).exec()
 
     def _open_about(self):
         """Окно «О программе».
@@ -1047,6 +1160,7 @@ class App:
         # Язык переключается прямо в диалоге (иначе выбор не видно), а здесь
         # его разносим по уже открытым окнам и меню трея. При «Отмене»
         # диалог вернул прежний язык, и делать нечего.
+        self.apply_theme()
         self._apply_language()
         self._apply_save_delay()
 
@@ -1065,6 +1179,13 @@ class App:
         logger.info("Applying interface language: %s", language)
 
         self.qt_translation.apply(language)
+        desktop = getattr(self,"desktop",None)
+        if desktop and desktop.center:
+            was_open = desktop.center.isVisible()
+            desktop.center.deleteLater()
+            desktop.center = None
+            if was_open:
+                desktop.open()
 
         if self.tray is not None:
             old_menu = self.tray.contextMenu()
@@ -1104,6 +1225,15 @@ class App:
                 )
 
     def quit(self):
+        if not self.flush_pending():
+            return
+        if hasattr(self, "desktop"):
+            self.desktop.timer.stop()
+            self.desktop.server.close()
+            if self.desktop.center:
+                self.desktop.center.hide()
+        if self._search_window:
+            self._search_window.hide()
         # 1. Снимаем системные горячие клавиши — иначе они остаются
         #    занятыми за процессом до его полного завершения
         self.hotkeys.unregister_all()

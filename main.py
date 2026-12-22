@@ -79,6 +79,11 @@ def main():
 
     try:
         if app_checker.is_running:
+            from PySide6.QtNetwork import QLocalSocket
+            socket = QLocalSocket()
+            socket.connectToServer("Stickio.Launch.2")
+            if socket.waitForConnected(400):
+                socket.disconnectFromServer()
             logger.info("Stickio already running — second instance exits")
             return 0
 

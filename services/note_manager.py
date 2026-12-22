@@ -87,11 +87,17 @@ class NoteManager(QObject):
     # каждого места: забыть это сделать — самый вероятный способ получить
     # устаревшее число.
     notes_changed = Signal()
+    content_changed = Signal()
+    write_failed = Signal()
 
     def __init__(self, database: Database, parent=None, settings=None):
         super().__init__(parent)
         self.database = database
         self.settings = settings or Settings()
+        self.dormant = set()
+        self.stopping = False
+        self._batch = False
+        self.deleted = []
         self.windows: dict[int, StickyNote] = {}
         # Кто был виден на момент последнего hide_all — чтобы Ctrl+Shift+H
         # возвращал ровно ту картину, что была, а не «включить всё».
@@ -101,11 +107,15 @@ class NoteManager(QObject):
         saved = self.database.get_all_notes()
         if not saved:
             return
+        states = self.database.states()
         for note in saved:
-            self._open_window(note, show=True)
+            if states.get(note.id, {}).get("hidden"):
+                self.dormant.add(note.id)
+            else:
+                self._open_window(note, show=True)
         self.notes_changed.emit()
 
-    def create_note(self) -> StickyNote:
+    def create_note(self) -> StickyNote | None:
         # Настройки задают вид НОВОЙ заметки; у уже сохранённых свои цвета.
         fields = self.settings.note_defaults()
         # Размер берём из настроек, а не из констант модели: cascade_position
@@ -116,7 +126,12 @@ class NoteManager(QObject):
         height = fields.get("height", DEFAULT_HEIGHT)
         x, y = self._free_position(width, height)
         fields["x"], fields["y"] = x, y
-        note_id = self.database.create_note(**fields)
+        try:
+            note_id = self.database.create_note(**fields)
+        except Exception:
+            logger.exception("Could not create note")
+            self.write_failed.emit()
+            return None
         note = self.database.get_note(note_id)
         window = self._open_window(note, show=True)
         self._raise_window(window)
@@ -195,10 +210,69 @@ class NoteManager(QObject):
         window = StickyNote(note, self.database, settings=self.settings)
         window.delete_requested.connect(self.delete_window)
         window.new_note_requested.connect(self.create_note)
+        self.dormant.discard(note.id)
         self.windows[note.id] = window
+        window.set_locked(self.database.locked(note.id), persist=False)
+        window.duplicate_requested.connect(self.duplicate)
+        window.visibility_changed.connect(self.visibility)
+        window.saved.connect(self.content_changed)
         if show:
             window.show()
+        window._registered = True
         return window
+
+    def visibility(self, key, visible):
+        if self.stopping or self._batch or key not in self.windows:
+            return
+        try:
+            self.database.change(key, hidden=int(not visible))
+        except Exception:
+            logger.exception("Visibility update failed")
+            self.write_failed.emit()
+        self.notes_changed.emit()
+
+    def duplicate(self, window):
+        if window.save_note() is False:
+            return
+        fields = vars(window.note).copy()
+        fields.pop('id')
+        fields['x'], fields['y'] = self._free_position(fields['width'], fields['height'])
+        try:
+            key = self.database.create_note(**fields)
+        except Exception:
+            logger.exception("Could not duplicate note")
+            self.write_failed.emit()
+            return
+        self._raise_window(self._open_window(self.database.get_note(key), True))
+        self.notes_changed.emit()
+
+    def get_window(self, key):
+        if key in self.dormant:
+            return self._open_window(self.database.get_note(key), False)
+        return self.windows[key]
+
+    def deactivate(self, key, trash=False):
+        import time
+        window = self.windows.get(key)
+        if window and window.save_note() is False:
+            return
+        self.database.change(key, deleted=int(time.time()) if trash else 0,
+                             archived=int(not trash), hidden=1)
+        if trash:
+            self.deleted.append(key)
+        self.dormant.discard(key)
+        if window:
+            self.windows.pop(key)
+            window.hide()
+            window.deleteLater()
+        self.notes_changed.emit()
+
+    def restore(self,key):
+        self.database.change(key, archived=0,deleted=0,hidden=0)
+        self.deleted = [item for item in self.deleted if item != key]
+        self.dormant.add(key)
+        self.get_window(key).reveal()
+        self.notes_changed.emit()
 
     def delete_window(self, window: StickyNote):
         """Удаляет заметку: сначала БД, потом UI.
@@ -207,14 +281,12 @@ class NoteManager(QObject):
         не «оживали» при следующем запуске (зомби-заметка).
         """
         try:
-            self.database.delete_note(window.note.id)
+            self.deactivate(window.note.id, trash=True)
         except Exception:
             logger.exception("Failed to delete note id=%s from database", window.note.id)
+            self.write_failed.emit()
             return
-        self.windows.pop(window.note.id, None)
-        window.close()
-        window.deleteLater()
-        self.notes_changed.emit()
+
 
     def _visible_ids(self) -> list[int]:
         """ID видимых заметок в стабильном (по id) порядке."""
@@ -226,13 +298,13 @@ class NoteManager(QObject):
         Если все заметки скрыты — показывает первую. Если одна показана —
         скрывает её и показывает следующую. Последняя → снова первая.
         """
-        ids = list(self.windows.keys())
+        ids = sorted(set(self.windows) | self.dormant)
         if not ids:
             return
 
         visible = self._visible_ids()
         if not visible:
-            self._raise_window(self.windows[ids[0]])
+            self._raise_window(self.get_window(ids[0]))
             return
 
         if len(visible) > 1:
@@ -254,13 +326,36 @@ class NoteManager(QObject):
         idx = ids.index(current)
         next_id = ids[(idx + 1) % len(ids)]
         self.windows[current].hide()
-        self._raise_window(self.windows[next_id])
+        self._raise_window(self.get_window(next_id))
 
     def hide_all(self):
         """Скрывает все заметки, запоминая текущий видимый набор."""
-        self._visible_before_hide = self._visible_ids()
-        for window in self.windows.values():
-            window.hide()
+        visible = self._visible_ids()
+        if visible and self._set_visible([self.windows[i] for i in visible], False):
+            self._visible_before_hide = visible
+
+    def _set_visible(self, windows, visible):
+        if not windows:
+            return True
+        if self.database is not None:
+            try:
+                self.database.set_visibility([w.note.id for w in windows], visible)
+            except Exception:
+                logger.exception("Could not save visibility")
+                self.write_failed.emit()
+                return False
+        self._batch = True
+        try:
+            for window in windows:
+                if visible:
+                    window.show()
+                    window.raise_()
+                else:
+                    window.hide()
+        finally:
+            self._batch = False
+        self.notes_changed.emit()
+        return True
 
     def show_all(self):
         """Возвращает то, что было видно до последнего hide_all.
@@ -273,15 +368,17 @@ class NoteManager(QObject):
             if i in self.windows
         ]
         if not target:
+            for key in list(self.dormant):
+                self.get_window(key)
             target = list(self.windows.values())
-        for window in target:
-            window.show()
-            window.raise_()
+        if not self._set_visible(target, True):
+            return
         self._visible_before_hide = []
         if target:
             target[0].activateWindow()
 
     def close_all(self):
+        self.stopping = True
         for window in list(self.windows.values()):
             window.close()
 

@@ -44,6 +44,11 @@ class SilentDatabase:
 
 
 app = QApplication([])
+if app.platformName() == "offscreen":
+    from PySide6.QtGui import QFontDatabase, QFont
+    for family in ("segoeui", "segoeuib", "seguisym"):
+        QFontDatabase.addApplicationFont(os.path.join(os.environ["WINDIR"],"Fonts",family+".ttf"))
+    app.setFont(QFont("Segoe UI",10))
 # Скриншоты делаем в светлой теме. Программа следует теме системы, а на
 # машине сборки включена тёмная — на светлой странице сайта тёмные окна
 # выглядели бы чужими. Это тот же интерфейс, просто при светлой теме.
@@ -54,6 +59,7 @@ load_app_icon()
 def as_stored(text: str) -> str:
     """Текст заметки в том виде, в каком его хранит база (HTML)."""
     editor = QTextEdit()
+    editor.setFontPointSize(12)
     editor.setPlainText(text)
     return editor.toHtml()
 
@@ -70,7 +76,10 @@ def render(widget) -> QPixmap:
     widget.show()
     app.processEvents()
     app.processEvents()
-    widget.adjustSize()
+    if isinstance(widget,StickyNote):
+        widget.controls(True)
+    else:
+        widget.adjustSize()
     app.processEvents()
     pixmap = QPixmap(widget.size())
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -79,7 +88,7 @@ def render(widget) -> QPixmap:
     return pixmap
 
 
-def draw_shadow(painter, x, y, w, h, radius=10, spread=34, alpha=26, dy=8):
+def draw_shadow(painter, x, y, w, h, radius=13, spread=21, alpha=10, dy=5):
     """Мягкая тень под окном.
 
     Рисуем расширяющимися скруглёнными прямоугольниками с быстро падающей
@@ -155,6 +164,8 @@ SHOT_W, SHOT_H = 880, 620
 
 def centred(widget_pixmap: QPixmap, dx: int = 0, dy: int = 0) -> QPixmap:
     """Снимок окна на подложке общего размера, окно по центру."""
+    if widget_pixmap.height() > SHOT_H-36:
+        widget_pixmap = widget_pixmap.scaledToHeight(SHOT_H-36, Qt.SmoothTransformation)
     x = (SHOT_W - widget_pixmap.width()) // 2 + dx
     y = (SHOT_H - widget_pixmap.height()) // 2 + dy
     canvas = backdrop(SHOT_W, SHOT_H)
@@ -182,8 +193,8 @@ note = Note(
     content=as_stored(NOTE_TEXT),
     background_color="#FFF4A8",
     font_size=18,
-    width=500,
-    height=400,
+    width=425,
+    height=290,
 )
 # Вторая заметка — не для красоты: на одном стикере посреди пустого
 # рабочего стола не видно, что заметок может быть сколько угодно и они
@@ -194,8 +205,8 @@ second = Note(
     content=as_stored("Пятница, 15:00\nВстреча\nПодготовить вопросы"),
     background_color="#A8E6CF",
     font_size=15,
-    width=250,
-    height=300,
+    width=284,
+    height=215,
 )
 
 canvas = wallpaper(SHOT_W, SHOT_H)
@@ -203,7 +214,7 @@ painter = QPainter(canvas)
 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 for widget, (x, y) in (
     (StickyNote(note, SilentDatabase(), Settings()), (52, 140)),
-    (StickyNote(second, SilentDatabase(), Settings()), (578, 210)),
+    (StickyNote(second, SilentDatabase(), Settings()), (540, 210)),
 ):
     pixmap = render(widget)
     draw_shadow(painter, x, y, pixmap.width(), pixmap.height())

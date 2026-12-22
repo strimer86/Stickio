@@ -16,9 +16,9 @@ from services import i18n
 
 # Фон заметки: пастель. Заметки должны быть спокойными и не «съедать» текст.
 BACKGROUND_SWATCHES = [
-    "#FFF4A8", "#FDE66C", "#FFD55E", "#FFC49B",
-    "#FF9F9F", "#FFB3D9", "#E4B3FF", "#C9B3FF",
-    "#A8E6CF", "#A8D8FF", "#FFFFFF", "#E8E8E8",
+    "#FFF4A8", "#FFF2B8", "#C6F1DF", "#FFDDC4",
+    "#FFD6E5", "#D2E8FF", "#E4D9FF", "#FAFAF7",
+    "#FF9F9F", "#C9B3FF", "#FFFFFF", "#A8D8FF",
 ]
 
 # Цвет текста: контрастный. Светлых оттенков здесь нет намеренно.

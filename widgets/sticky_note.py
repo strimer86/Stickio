@@ -443,6 +443,8 @@ class StickyNote(QWidget):
         self.toolbar.setVisible(False)
 
         self.editor = QTextEdit(self)
+        # Compact list indent, including lists restored from stored HTML.
+        self.editor.document().setIndentWidth(max(18, self.note.font_size * 1.6))
         from PySide6.QtGui import QFont
         font = QFont("Segoe UI Variable")
         font.setFamilies(["Segoe UI Variable","Segoe UI","Segoe UI Symbol"])
@@ -845,6 +847,7 @@ class StickyNote(QWidget):
 
     def set_font_size(self, size: int):
         self.note.font_size = size
+        self.editor.document().setIndentWidth(max(18, size * 1.6))
         fmt = QTextCharFormat()
         fmt.setFontPointSize(size)
         self._merge_format(fmt)

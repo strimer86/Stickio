@@ -11,10 +11,10 @@
 ## Скачать
 
 - **Сайт:** <https://stickio.tumioai.ru>
-- **Установщик:** [Stickio_Setup_2.0.0.exe](https://stickio.tumioai.ru/downloads/Stickio_Setup_2.0.0.exe) — 26,7 МБ
+- **Установщик:** [Stickio_Setup_2.0.1.exe](https://stickio.tumioai.ru/downloads/Stickio_Setup_2.0.1.exe) — 26,7 МБ
 
 ```
-SHA-256  e09bf950cec4b28368d053b00fb7e6e0e8fe2525af78f4968d56b3abfb3c0295
+SHA-256  d896ceaa8e73484390920b7dfe99cccb8ef141d3e83c570f5487c2ec447750cf
 ```
 
 Windows 10 и 11, 64-бит. Около 130 МБ на диске, интернет не нужен.
@@ -25,6 +25,12 @@ Windows 10 и 11, 64-бит. Около 130 МБ на диске, интерне
 > показать «Windows защитила ваш компьютер» с пометкой о неизвестном издателе.
 > Нажмите «Подробнее» → «Выполнить в любом случае». Подпись стоит денег,
 > а программа бесплатная. Скачанный файл можно сверить по хэшу выше.
+
+## Исправления в 2.0.1
+
+- Компактнее отступы списков.
+- Выделенные строки превращаются в задачи одним нажатием.
+- Исправлен значок центра заметок на панели задач Windows.
 
 ## Новое в 2.0
 
@@ -178,7 +184,7 @@ The interface comes in **Russian and English**; switch it in the settings, no
 restart needed.
 
 - Website: <https://stickio.tumioai.ru>
-- Installer: [Stickio_Setup_2.0.0.exe](https://stickio.tumioai.ru/downloads/Stickio_Setup_2.0.0.exe) (26.7 MB, Windows 10/11 64-bit)
+- Installer: [Stickio_Setup_2.0.1.exe](https://stickio.tumioai.ru/downloads/Stickio_Setup_2.0.1.exe) (26.7 MB, Windows 10/11 64-bit)
 - The installer is unsigned, so SmartScreen may warn about an unknown publisher.
 
 Built with Python 3.11 and PySide6 (Qt 6), SQLite. Licensed under the

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QComboBox, QDateTimeEdit, QDialog, QDialogButtonB
 from services.i18n import tr
 from services.search import plain_text
 from services import transfer
+from widgets.sticky_note import create_app_icon
 
 
 def date(stamp):
@@ -74,6 +75,7 @@ class Desktop:
 class Center(QDialog):
     def __init__(self, app):
         super().__init__()
+        self.setWindowIcon(create_app_icon())
         self.app = app
         self.db = app.database
         self.manager = app.manager

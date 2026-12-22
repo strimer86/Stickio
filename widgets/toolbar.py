@@ -505,12 +505,38 @@ class Toolbar(QWidget):
         if action in ("Disc","Decimal"):
             c.createList(getattr(QTextListFormat.Style,"List"+action))
         elif action=="task":
-            c.movePosition(QTextCursor.StartOfBlock)
-            marker = c.block().text()[:2]
-            if marker in ("☐ ","☑ "):
-                c.movePosition(QTextCursor.NextCharacter,QTextCursor.KeepAnchor,2)
-            c.insertText("☑ " if marker=="☐ " else "☐ ")
-            editor.setTextCursor(c)
+            if c.hasSelection() and "\u2029" in c.selectedText():
+                document = editor.document()
+                first = document.findBlock(c.selectionStart())
+                # A selection ending at the start of the next line excludes it.
+                last = document.findBlock(c.selectionEnd() - 1)
+                start = first.position()
+                end = last.position() + last.length() - 1
+                positions = []
+                block = first
+                while block.isValid() and block.position() <= last.position():
+                    text = block.text()
+                    if text.strip() and not text.startswith(("☐ ", "☑ ")):
+                        positions.append(block.position())
+                    block = block.next()
+                edit = QTextCursor(document)
+                edit.beginEditBlock()
+                try:
+                    for position in reversed(positions):
+                        edit.setPosition(position)
+                        edit.insertText("☐ ")
+                finally:
+                    edit.endEditBlock()
+                c.setPosition(start)
+                c.setPosition(end + 2 * len(positions), QTextCursor.KeepAnchor)
+                editor.setTextCursor(c)
+            else:
+                c.movePosition(QTextCursor.StartOfBlock)
+                marker = c.block().text()[:2]
+                if marker in ("☐ ","☑ "):
+                    c.movePosition(QTextCursor.NextCharacter,QTextCursor.KeepAnchor,2)
+                c.insertText("☑ " if marker=="☐ " else "☐ ")
+                editor.setTextCursor(c)
         else:
             fmt = QTextCharFormat()
             getattr(fmt,"setFont"+action)(not getattr(editor.currentCharFormat(),"font"+action)())

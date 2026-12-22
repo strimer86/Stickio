@@ -8,7 +8,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt, QPoint, QEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QTextCursor, QTextListFormat
+from PySide6.QtWidgets import QApplication, QPushButton
 from app import App
 from database.database import Database
 from services.note_manager import NoteManager
@@ -148,6 +149,62 @@ class DesktopTests(unittest.TestCase):
         w.toolbar.format_text("task")
         w.toolbar.format_text("task")
         self.assertTrue(w.editor.toPlainText().startswith("☑ "))
+
+    def test_bulk_tasks_from_selection_keep_existing_and_undo(self):
+        w = self.m.create_note()
+        original = "first\n☑ done\n\nthird\nuntouched"
+        w.editor.setPlainText(original)
+        cursor = w.editor.textCursor()
+        cursor.setPosition(2)
+        cursor.setPosition(w.editor.document().lastBlock().position(), QTextCursor.KeepAnchor)
+        w.editor.setTextCursor(cursor)
+        button = w.toolbar.findChild(QPushButton, "task")
+        button.click()
+        expected = "☐ first\n☑ done\n\n☐ third\nuntouched"
+        self.assertEqual(w.editor.toPlainText(), expected)
+        button.click()
+        self.assertEqual(w.editor.toPlainText(), expected)
+        w.editor.undo()
+        self.assertEqual(w.editor.toPlainText(), original)
+
+    def test_bulk_tasks_from_reversed_selection_persist(self):
+        w = self.m.create_note()
+        w.editor.setPlainText("🚀 first\nsecond\n☐ existing")
+        cursor = w.editor.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        cursor.movePosition(QTextCursor.Start, QTextCursor.KeepAnchor)
+        w.editor.setTextCursor(cursor)
+        w.toolbar.format_text("task")
+        expected = "☐ 🚀 first\n☐ second\n☐ existing"
+        self.assertEqual(w.editor.toPlainText(), expected)
+        w.save_note()
+        self.stop()
+        self.start()
+        self.assertEqual(self.m.windows[w.note.id].editor.toPlainText(), expected)
+
+    def test_compact_numbering_persists(self):
+        w = self.m.create_note()
+        w.editor.setPlainText("first\nsecond")
+        w.editor.selectAll()
+        w.toolbar.format_text("Decimal")
+        doc = w.editor.document()
+        self.assertLess(doc.indentWidth(), 40)
+        self.assertEqual(doc.firstBlock().textList().format().style(), QTextListFormat.ListDecimal)
+        self.assertEqual(doc.firstBlock().textList().count(), 2)
+        w.save_note()
+        self.stop()
+        self.start()
+        doc = self.m.windows[w.note.id].editor.document()
+        self.assertLess(doc.indentWidth(), 40)
+        self.assertEqual(doc.firstBlock().textList().count(), 2)
+
+    def test_center_has_stickio_window_icon(self):
+        from widgets.sticky_note import load_app_icon, create_app_icon
+        load_app_icon()
+        center = Center(self.app)
+        self.assertFalse(center.windowIcon().isNull())
+        self.assertEqual(center.windowIcon().cacheKey(), create_app_icon().cacheKey())
+        center.close()
 
     def test_write_failure_keeps_note(self):
         w = self.m.create_note()

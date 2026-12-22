@@ -56,6 +56,7 @@ class SingleInstanceChecker:
 def main():
     logging_config.setup_logging()
 
+    set_app_user_model_id()
     app = QApplication(sys.argv)
 
     # Язык ставим до первого окна: подписи читаются в момент сборки
@@ -87,10 +88,9 @@ def main():
             logger.info("Stickio already running — second instance exits")
             return 0
 
-        set_app_user_model_id()
-
-        from widgets.sticky_note import load_app_icon
+        from widgets.sticky_note import load_app_icon, create_app_icon
         load_app_icon()
+        app.setWindowIcon(create_app_icon())
 
         from app import App
 

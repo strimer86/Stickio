@@ -258,7 +258,7 @@ class _ResizeHandle(QWidget):
 
 
 class StickyNote(QWidget):
-    visibility_changed = Signal(int, bool)
+    visibility_requested = Signal(int, bool)
     saved = Signal()
     duplicate_requested = Signal(object)
     locked = False
@@ -592,8 +592,6 @@ class StickyNote(QWidget):
         self._apply_window_pin()
         self._ensure_on_screen()
         self._position_toolbar()
-        if getattr(self, "_registered", False):
-            self.visibility_changed.emit(self.note.id, True)
 
     def hideEvent(self, event):
         # Qt.Tool-окно с parent НЕ скрывается автоматически вместе с
@@ -602,8 +600,6 @@ class StickyNote(QWidget):
         # сам в своём hideEvent.
         self.toolbar.hide()
         super().hideEvent(event)
-        if getattr(self, "_registered", False):
-            self.visibility_changed.emit(self.note.id, False)
 
     def _ensure_on_screen(self):
         from PySide6.QtWidgets import QApplication
@@ -910,7 +906,12 @@ class StickyNote(QWidget):
         """Показывает заметку и поднимает её поверх остальных окон."""
         if self.folded:
             self.fold()
-        self.show()
+        if getattr(self, "_registered", False):
+            self.visibility_requested.emit(self.note.id, True)
+            if not self.isVisible():
+                return
+        else:
+            self.show()
         self.raise_()
         self.activateWindow()
         self.editor.setFocus()
@@ -1128,7 +1129,10 @@ class StickyNote(QWidget):
     def hide_note(self):
         """Сохраняем заметку перед скрытием"""
         if self.save_note() is not False:
-            self.hide()
+            if getattr(self, "_registered", False):
+                self.visibility_requested.emit(self.note.id, False)
+            else:
+                self.hide()
 
     def enterEvent(self,event):
         super().enterEvent(event)

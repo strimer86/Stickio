@@ -11,10 +11,10 @@
 ## Скачать
 
 - **Сайт:** <https://stickio.tumioai.ru>
-- **Установщик:** [Stickio_Setup_2.0.1.exe](https://stickio.tumioai.ru/downloads/Stickio_Setup_2.0.1.exe) — 26,7 МБ
+- **Установщик:** [Stickio_Setup_2.0.2.exe](https://stickio.tumioai.ru/downloads/Stickio_Setup_2.0.2.exe) — 26,7 МБ
 
 ```
-SHA-256  d896ceaa8e73484390920b7dfe99cccb8ef141d3e83c570f5487c2ec447750cf
+SHA-256  ec3415317213bcd3b30f248a39a9002f4d68185fae814a3953fec65da0ca2a27
 ```
 
 Windows 10 и 11, 64-бит. Около 130 МБ на диске, интернет не нужен.
@@ -25,6 +25,12 @@ Windows 10 и 11, 64-бит. Около 130 МБ на диске, интерне
 > показать «Windows защитила ваш компьютер» с пометкой о неизвестном издателе.
 > Нажмите «Подробнее» → «Выполнить в любом случае». Подпись стоит денег,
 > а программа бесплатная. Скачанный файл можно сверить по хэшу выше.
+
+## Исправления в 2.0.2
+
+- Системное закрытие окон больше не меняет видимость стикеров при следующем запуске.
+- При переключении через трей выбор видимой заметки сохраняется одной транзакцией.
+- Команда показа восстанавливает также свёрнутые окна.
 
 ## Исправления в 2.0.1
 
@@ -184,7 +190,7 @@ The interface comes in **Russian and English**; switch it in the settings, no
 restart needed.
 
 - Website: <https://stickio.tumioai.ru>
-- Installer: [Stickio_Setup_2.0.1.exe](https://stickio.tumioai.ru/downloads/Stickio_Setup_2.0.1.exe) (26.7 MB, Windows 10/11 64-bit)
+- Installer: [Stickio_Setup_2.0.2.exe](https://stickio.tumioai.ru/downloads/Stickio_Setup_2.0.2.exe) (26.7 MB, Windows 10/11 64-bit)
 - The installer is unsigned, so SmartScreen may warn about an unknown publisher.
 
 Built with Python 3.11 and PySide6 (Qt 6), SQLite. Licensed under the

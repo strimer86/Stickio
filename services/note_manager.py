@@ -96,7 +96,6 @@ class NoteManager(QObject):
         self.settings = settings or Settings()
         self.dormant = set()
         self.stopping = False
-        self._batch = False
         self.deleted = []
         self.windows: dict[int, StickyNote] = {}
         # Кто был виден на момент последнего hide_all — чтобы Ctrl+Shift+H
@@ -214,7 +213,7 @@ class NoteManager(QObject):
         self.windows[note.id] = window
         window.set_locked(self.database.locked(note.id), persist=False)
         window.duplicate_requested.connect(self.duplicate)
-        window.visibility_changed.connect(self.visibility)
+        window.visibility_requested.connect(self.visibility)
         window.saved.connect(self.content_changed)
         if show:
             window.show()
@@ -222,14 +221,10 @@ class NoteManager(QObject):
         return window
 
     def visibility(self, key, visible):
-        if self.stopping or self._batch or key not in self.windows:
-            return
-        try:
-            self.database.change(key, hidden=int(not visible))
-        except Exception:
-            logger.exception("Visibility update failed")
-            self.write_failed.emit()
-        self.notes_changed.emit()
+        # Only explicit commands change the saved startup state. Qt also
+        # hides windows on shutdown, minimize and desktop changes.
+        if not self.stopping and key in self.windows:
+            self._set_visible([self.windows[key]], visible)
 
     def duplicate(self, window):
         if window.save_note() is False:
@@ -272,7 +267,6 @@ class NoteManager(QObject):
         self.deleted = [item for item in self.deleted if item != key]
         self.dormant.add(key)
         self.get_window(key).reveal()
-        self.notes_changed.emit()
 
     def delete_window(self, window: StickyNote):
         """Удаляет заметку: сначала БД, потом UI.
@@ -302,31 +296,30 @@ class NoteManager(QObject):
         if not ids:
             return
 
-        visible = self._visible_ids()
+        visible = sorted(self._visible_ids())
         if not visible:
-            self._raise_window(self.get_window(ids[0]))
+            target = ids[0]
+        elif len(visible)>1:
+            target = visible[0]
+        elif len(ids)==1:
+            self._set_visible([self.windows[visible[0]]], False)
             return
-
-        if len(visible) > 1:
-            # Несколько видно (после show_all или хоткея) — сворачиваем к одной
-            for i in visible[1:]:
-                self.windows[i].hide()
-            self._raise_window(self.windows[visible[0]])
-            return
-
-        current = visible[0]
-        if len(ids) == 1:
-            # Одна заметка во всём приложении: клик работает как переключатель
-            self.windows[current].hide()
-            return
-
-        # Следующая считаем по порядку id, но стартуем от реально видимой —
-        # раньше индекс брался от начала списка, из-за чего клик по трею
-        # с заметки #5 открывал #1, а не #6.
-        idx = ids.index(current)
-        next_id = ids[(idx + 1) % len(ids)]
-        self.windows[current].hide()
-        self._raise_window(self.get_window(next_id))
+        else:
+            target = ids[(ids.index(visible[0])+1) % len(ids)]
+        window = self.get_window(target)
+        if self.database is not None:
+            try:
+                self.database.select_visible(visible, target)
+            except Exception:
+                logger.exception("Could not save visibility")
+                self.write_failed.emit()
+                return
+        for key in visible:
+            if key != target:
+                self.windows[key].hide()
+        self._visible_before_hide = []
+        self._raise_window(window)
+        self.notes_changed.emit()
 
     def hide_all(self):
         """Скрывает все заметки, запоминая текущий видимый набор."""
@@ -344,16 +337,15 @@ class NoteManager(QObject):
                 logger.exception("Could not save visibility")
                 self.write_failed.emit()
                 return False
-        self._batch = True
-        try:
-            for window in windows:
-                if visible:
-                    window.show()
-                    window.raise_()
+        for window in windows:
+            if visible:
+                if hasattr(window,"isMinimized") and window.isMinimized():
+                    window.showNormal()
                 else:
-                    window.hide()
-        finally:
-            self._batch = False
+                    window.show()
+                window.raise_()
+            else:
+                window.hide()
         self.notes_changed.emit()
         return True
 

@@ -9,7 +9,7 @@
 ; это проверяет. Иначе инсталлятор и exe будут рассказывать о себе разное.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.1"
+  #define MyAppVersion "2.0.2"
 #endif
 
 #define MyAppName      "Stickio"

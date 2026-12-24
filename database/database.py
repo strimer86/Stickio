@@ -239,6 +239,12 @@ class Database:
                                 ON CONFLICT(id) DO UPDATE SET hidden=excluded.hidden""",
                              ((key, int(not visible)) for key in keys))
 
+    def select_visible(self, previous, target):
+        with self._lock, self._ensure_conn() as conn:
+            conn.executemany("""INSERT INTO state(id,hidden) VALUES(?,?)
+                                ON CONFLICT(id) DO UPDATE SET hidden=excluded.hidden""",
+                             ((key, int(key != target)) for key in set(previous) | {target}))
+
     def locked(self, key):
         with self._lock:
             row = self._ensure_conn().execute("SELECT locked FROM state WHERE id=?", (key,)).fetchone()

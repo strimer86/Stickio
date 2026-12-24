@@ -384,3 +384,43 @@ class DesktopTests(unittest.TestCase):
             dialog.autostart.setChecked(False)
             self.assertTrue(dialog.startup_warning.isHidden())
             dialog.close()
+
+    def test_system_hide_during_shutdown_keeps_user_choice(self):
+        visible = self.m.create_note()
+        hidden = self.m.create_note()
+        hidden.hide_note()
+        visible.hide()
+        self.stop()
+        self.start()
+        self.assertEqual(set(self.m.windows),{1})
+        self.assertEqual(self.m.dormant,{2})
+        self.m.get_window(2).reveal()
+        for w in self.m.windows.values():
+            w.close()
+        self.stop()
+        self.start()
+        self.assertEqual(set(self.m.windows),{1,2})
+
+    def test_tray_cycle_persists_only_selected_window(self):
+        self.m.create_note()
+        self.m.create_note()
+        self.m.show_one()
+        self.m.show_one()
+        self.stop()
+        self.start()
+        self.assertEqual(set(self.m.windows),{2})
+        self.assertEqual(self.m.dormant,{1})
+
+    def test_bulk_visibility_survives_system_hide(self):
+        self.m.create_note()
+        self.m.create_note()
+        self.m.hide_all()
+        self.stop()
+        self.start()
+        self.assertFalse(self.m.windows)
+        self.m.show_all()
+        for w in self.m.windows.values():
+            w.hide()
+        self.stop()
+        self.start()
+        self.assertEqual(set(self.m.windows),{1,2})
